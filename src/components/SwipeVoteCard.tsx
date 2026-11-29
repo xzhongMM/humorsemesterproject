@@ -417,7 +417,7 @@ export function SwipeVoteCard({
         x: event.clientX,
         y: event.clientY,
       };
-      setIsSwipeDragging(true);
+      setSwipeOffsetX(0);
     },
     []
   );
@@ -431,13 +431,12 @@ export function SwipeVoteCard({
 
       const deltaX = event.clientX - start.x;
       const deltaY = event.clientY - start.y;
-      if (Math.abs(deltaX) <= Math.abs(deltaY) * 1.15 && Math.abs(deltaX) < 12) {
+      if (Math.hypot(deltaX, deltaY) < 6 || Math.abs(deltaX) <= Math.abs(deltaY) * 1.1) {
         return;
       }
 
-      if (Math.abs(deltaX) > Math.abs(deltaY)) {
-        setSwipeOffsetX(deltaX);
-      }
+      setIsSwipeDragging(true);
+      setSwipeOffsetX(deltaX);
     },
     []
   );
@@ -453,7 +452,7 @@ export function SwipeVoteCard({
       swipeStartRef.current = null;
       setIsSwipeDragging(false);
 
-      if (Math.abs(deltaX) >= 90) {
+      if (Math.abs(deltaX) >= 72) {
         if (deltaX > 0) {
           onSwipeLike?.();
         } else {
@@ -466,16 +465,29 @@ export function SwipeVoteCard({
     [onSwipeLike, onSwipePass]
   );
 
+  const handleSwipePointerCancel = useCallback(
+    (event: ReactPointerEvent<HTMLDivElement>) => {
+      if (swipeStartRef.current?.pointerId !== event.pointerId) {
+        return;
+      }
+
+      swipeStartRef.current = null;
+      setIsSwipeDragging(false);
+      setSwipeOffsetX(0);
+    },
+    []
+  );
+
   return (
     <div
       id="caption-card"
-      className="relative mx-auto flex w-full flex-1 min-h-0 max-w-3xl"
+      className="relative mx-auto flex h-full w-full flex-1 min-h-0 max-w-3xl"
       data-caption-id={captionId}
-      style={{ touchAction: "pan-y" }}
+      style={{ touchAction: "pan-y", userSelect: isSwipeDragging ? "none" : undefined }}
       onPointerDown={handleSwipePointerDown}
       onPointerMove={handleSwipePointerMove}
       onPointerUp={handleSwipePointerEnd}
-      onPointerCancel={handleSwipePointerEnd}
+      onPointerCancel={handleSwipePointerCancel}
     >
       <div
         id="caption-card-stack"
@@ -484,24 +496,12 @@ export function SwipeVoteCard({
         <div
           id="caption-card-active"
           className={`relative flex w-full flex-col items-center justify-center gap-3 sm:gap-4 lg:gap-5 ${
-            isSwipeDragging ? "" : "transition-transform duration-200"
+            isSwipeDragging ? "" : "transition-transform duration-300 ease-out"
           }`}
           style={{
             transform: `translateX(${swipeOffsetX}px) rotate(${swipeOffsetX / 28}deg)`,
           }}
         >
-          {Math.abs(swipeOffsetX) >= 18 ? (
-            <div
-              className={`pointer-events-none absolute top-1/2 z-30 -translate-y-1/2 rounded-xl border-2 px-4 py-2 text-lg font-black uppercase tracking-widest ${
-                swipeOffsetX > 0
-                  ? "left-5 rotate-[-8deg] border-emerald-400 text-emerald-400"
-                  : "right-5 rotate-[8deg] border-rose-400 text-rose-400"
-              }`}
-              aria-hidden
-            >
-              {swipeOffsetX > 0 ? "Like" : "Pass"}
-            </div>
-          ) : null}
           <div
             id="caption-card-caption"
             className={`w-full cursor-pointer select-none text-center transition-opacity duration-300 ${
