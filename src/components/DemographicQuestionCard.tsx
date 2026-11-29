@@ -56,6 +56,7 @@ export function DemographicQuestionCard({
     () => `${remaining.toLocaleString("en-US")} remaining`,
     [remaining]
   );
+  const questionNumber = Math.min(currentIndex + 1, questions.length);
   const hasManyAnswers = (question?.options.length ?? 0) > 10;
   const visibleOptions = useMemo(() => {
     if (!question) {
@@ -312,15 +313,33 @@ export function DemographicQuestionCard({
       <div className="flex flex-col items-start justify-between gap-3 sm:flex-row sm:gap-4">
         <div className="min-w-0 flex-1">
           <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[var(--soft)]">
-            Participant Demographic Survey
+            Account setup · Participant survey
           </p>
+          <div className="mt-3 flex items-center justify-between gap-3">
+            <p className="text-xs font-semibold text-[var(--muted)]">
+              Question {questionNumber} of {questions.length}
+            </p>
+            <span className="shrink-0 rounded-full bg-[var(--surface-muted)] px-3 py-1.5 text-xs font-semibold text-[var(--muted)] ring-1 ring-[var(--panel-border)]">
+              {remainingLabel}
+            </span>
+          </div>
+          <div
+            className="mt-2 h-1.5 overflow-hidden rounded-full bg-[var(--surface-muted)]"
+            role="progressbar"
+            aria-label="Demographic survey progress"
+            aria-valuemin={0}
+            aria-valuemax={questions.length}
+            aria-valuenow={questionNumber}
+          >
+            <div
+              className="h-full rounded-full bg-[var(--accent)] transition-[width]"
+              style={{ width: `${(questionNumber / questions.length) * 100}%` }}
+            />
+          </div>
           <h1 className="mt-3 text-2xl font-extrabold leading-tight sm:text-3xl">
             {question.prompt}
           </h1>
         </div>
-        <span className="shrink-0 rounded-full bg-[var(--surface-muted)] px-3 py-1.5 text-xs font-semibold text-[var(--muted)] ring-1 ring-[var(--panel-border)] sm:mt-1">
-          {remainingLabel}
-        </span>
       </div>
 
       {question.description ? (

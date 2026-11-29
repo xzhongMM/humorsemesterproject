@@ -255,6 +255,8 @@ test("notification prompt displays only unanswered channels and offers Yes, No a
   assert.match(html, /Would you like to receive a text message/);
   assert.match(html, /name="preference" value="notify_new_study_sms"/);
   assert.match(html, /name="next" value="\/study\/42"/);
+  assert.match(html, /Choice 2 of 3/);
+  assert.match(html, /role="progressbar"/);
   for (const label of ["Yes", "No", "Skip"]) assert.ok(html.includes(`>${label}</span>`));
 });
 

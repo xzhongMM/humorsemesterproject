@@ -24,3 +24,15 @@ export async function fetchStudyParticipations(
 
   return { participations: (data ?? []) as StudyParticipation[], error };
 }
+
+export async function hasStartedAnyStudy(supabase: SupabaseClient, profileId: string) {
+  const { data, error } = await supabase
+    .from("study_participations")
+    .select("study_id")
+    .eq("profile_id", profileId)
+    .not("started_at", "is", null)
+    .limit(1)
+    .maybeSingle();
+
+  return { hasStarted: Boolean(data), error };
+}

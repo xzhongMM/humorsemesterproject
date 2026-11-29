@@ -45,10 +45,8 @@ export type CaptionForVote = {
 
 const VOTE_SESSION_STORAGE_KEY = "captionVoteSessionId";
 const LIKE_ADVANCE_COOLDOWN_MS = 400;
-const DEFAULT_VOTE_BAR_GUTTER_PX = 116;
 const BASE_SCREEN_BOTTOM_PADDING_PX = 24;
 const STANDALONE_PROGRESS_GUTTER_PX = 34;
-const VOTE_BAR_PROGRESS_GUTTER_PX = 22;
 const TOUCH_NAVIGATION_THRESHOLD_PX = 52;
 const WHEEL_NAVIGATION_THRESHOLD_PX = 32;
 const WHEEL_GESTURE_IDLE_MS = 110;
@@ -386,6 +384,7 @@ export function CaptionVoteFlow({
   initialNextOffset,
   initialTotalCaptionCount,
   initialParticipation,
+  hasSeenStudyInstructions,
   reservedTopPx = 0,
   studyId,
   onPendingChange,
@@ -397,15 +396,16 @@ export function CaptionVoteFlow({
   initialNextOffset: number | null;
   initialTotalCaptionCount: number;
   initialParticipation: StudyParticipation | null;
+  hasSeenStudyInstructions: boolean;
   reservedTopPx?: number;
   studyId?: number | null;
   onPendingChange?: (count: number) => void;
 }) {
-  const [voteBarGutterPx, setVoteBarGutterPx] = useState(
-    DEFAULT_VOTE_BAR_GUTTER_PX
-  );
   const [isStartPageVisible, setIsStartPageVisible] = useState(
     captions.length > 0
+  );
+  const [showStudyInstructions, setShowStudyInstructions] = useState(
+    !hasSeenStudyInstructions
   );
   const [queue, setQueue] = useState(captions);
   const [currentIndex, setCurrentIndex] = useState(0);
@@ -511,58 +511,18 @@ export function CaptionVoteFlow({
   }, []);
 
   useEffect(() => {
-    const mediaQuery = window.matchMedia("(pointer: coarse)");
-
-    const updateGutter = () => {
+    const updateViewport = () => {
       const height = window.visualViewport?.height ?? window.innerHeight ?? 0;
-      const isCoarse = mediaQuery.matches;
-
-      let next: number;
-
-      if (isCoarse) {
-        if (height < 430) {
-          next = 94;
-        } else if (height < 520) {
-          next = 102;
-        } else if (height < 680) {
-          next = 110;
-        } else {
-          next = 116;
-        }
-      } else if (height < 540) {
-        next = 82;
-      } else if (height < 720) {
-        next = 90;
-      } else {
-        next = 98;
-      }
-
-      const minGutter = isCoarse ? 88 : 76;
-      const maxGutter = isCoarse ? 132 : 112;
-
-      setVoteBarGutterPx(Math.min(maxGutter, Math.max(minGutter, next)));
       setIsShortViewport(height < 620);
     };
 
-    updateGutter();
-    window.addEventListener("resize", updateGutter);
-    window.addEventListener("orientationchange", updateGutter);
-
-    if (mediaQuery.addEventListener) {
-      mediaQuery.addEventListener("change", updateGutter);
-    } else {
-      mediaQuery.addListener(updateGutter);
-    }
+    updateViewport();
+    window.addEventListener("resize", updateViewport);
+    window.addEventListener("orientationchange", updateViewport);
 
     return () => {
-      window.removeEventListener("resize", updateGutter);
-      window.removeEventListener("orientationchange", updateGutter);
-
-      if (mediaQuery.removeEventListener) {
-        mediaQuery.removeEventListener("change", updateGutter);
-      } else {
-        mediaQuery.removeListener(updateGutter);
-      }
+      window.removeEventListener("resize", updateViewport);
+      window.removeEventListener("orientationchange", updateViewport);
     };
   }, []);
 
@@ -577,11 +537,6 @@ export function CaptionVoteFlow({
     currentVoteStatus === "removing";
   const isShowingCompletionPage =
     !isStartPageVisible && (queue.length === 0 || isCompletionPageVisible);
-  const shouldShowInlineCaptionActions = Boolean(current?.imageSrc);
-  const shouldShowVoteBar =
-    !isStartPageVisible &&
-    !shouldShowInlineCaptionActions &&
-    !isShowingCompletionPage;
   const totalCaptionCount = Math.max(initialTotalCaptionCount, queue.length);
   const currentCaptionNumber =
     current && totalCaptionCount > 0
@@ -595,15 +550,9 @@ export function CaptionVoteFlow({
     Boolean(captionProgressLabel) &&
     !isStartPageVisible &&
     !isShowingCompletionPage;
-  const reservedBottomPx = shouldShowVoteBar
-    ? voteBarGutterPx + VOTE_BAR_PROGRESS_GUTTER_PX
-    : 0;
-  const standaloneProgressPaddingPx =
-    shouldShowCaptionProgress && !shouldShowVoteBar
-      ? STANDALONE_PROGRESS_GUTTER_PX
-      : 0;
   const contentBottomPaddingPx =
-    reservedBottomPx + BASE_SCREEN_BOTTOM_PADDING_PX + standaloneProgressPaddingPx;
+    BASE_SCREEN_BOTTOM_PADDING_PX +
+    (shouldShowCaptionProgress ? STANDALONE_PROGRESS_GUTTER_PX : 0);
   const preloadImageUrls = queue
     .slice(currentIndex + 1, currentIndex + 6)
     .map((caption) => caption.imageSrc)
@@ -1102,6 +1051,7 @@ export function CaptionVoteFlow({
         return;
       }
       setParticipation(result.participation);
+      setShowStudyInstructions(false);
       setCaptionFlipDirection("forward");
       setIsStartPageVisible(false);
       setIsCompletionPageVisible(Boolean(result.participation.ended_at));
@@ -1750,7 +1700,12 @@ export function CaptionVoteFlow({
       {participation?.ended_at ? (
         <CompletedStudy participation={participation} />
       ) : isStartPageVisible ? (
-        <StudyStartPage onStart={handleStartStudy} pending={participationPending} hasStarted={Boolean(participation?.started_at)} />
+        <StudyStartPage
+          onStart={handleStartStudy}
+          pending={participationPending}
+          hasStarted={Boolean(participation?.started_at)}
+          showInstructions={showStudyInstructions}
+        />
       ) : isShowingCompletionPage ? (
         <StudyEndPage
           pendingCount={pendingCount}
@@ -1760,23 +1715,15 @@ export function CaptionVoteFlow({
       ) : (
         <>
           <div className="flex w-full items-center gap-1 sm:gap-3">
-          <SwipeDirectionLabel direction="pass" />
+          <SideVoteButton
+            onClick={() => navigateToRelativeCaption(1, "button")}
+          />
           <div className="caption-flip-stage min-w-0 flex-1">
             <div
               key={current.id}
               className={`caption-flip-card caption-flip-card--${captionFlipDirection} w-full`}
             >
               <SwipeVoteCard
-                actionRow={
-                  shouldShowInlineCaptionActions ? (
-                    <CaptionActionRow
-                      hasCurrentSavedVote={hasCurrentSavedVote}
-                      isHeartPending={isCurrentVoteSaving || isCurrentVoteRemoving}
-                      onHeart={handleLikeVote}
-                      onPass={() => navigateToRelativeCaption(1, "button")}
-                    />
-                  ) : null
-                }
                 captionId={current.id}
                 content={current.content}
                 imageSrc={current.imageSrc}
@@ -1789,21 +1736,25 @@ export function CaptionVoteFlow({
               />
             </div>
           </div>
-          <SwipeDirectionLabel direction="like" />
-          </div>
-          {shouldShowVoteBar ? (
-            <VoteButtonBar
-              captionProgressLabel={captionProgressLabel}
-              showHeartFallback={shouldShowVoteBar}
-              onHeart={handleLikeVote}
-              onPass={() => navigateToRelativeCaption(1, "button")}
+          <SideVoteButton
+            onClick={() => navigateToRelativeCaption(1, "button")}
+          />
+          <div className="flex w-11 shrink-0 flex-col items-center justify-center sm:w-16">
+            <HeartVoteButton
+              burstToken={heartBurst.voteKey === currentVoteKey ? heartBurst.token : 0}
               hasCurrentSavedVote={hasCurrentSavedVote}
               isPending={isCurrentVoteSaving || isCurrentVoteRemoving}
+              onHeart={handleLikeVote}
+              size="side"
             />
-          ) : null}
+            <span className="text-[9px] font-black uppercase tracking-wider text-emerald-400 sm:text-xs">
+              Like
+            </span>
+          </div>
+          </div>
         </>
       )}
-      {shouldShowCaptionProgress && !shouldShowVoteBar && captionProgressLabel ? (
+      {shouldShowCaptionProgress && captionProgressLabel ? (
         <CaptionProgressIndicator label={captionProgressLabel} />
       ) : null}
       {isWheelNavigationOverlayVisible ? <WheelNavigationOverlay /> : null}
@@ -1811,10 +1762,11 @@ export function CaptionVoteFlow({
   );
 }
 
-function StudyStartPage({ onStart, pending, hasStarted }: {
+function StudyStartPage({ onStart, pending, hasStarted, showInstructions }: {
   onStart: () => void;
   pending: boolean;
   hasStarted: boolean;
+  showInstructions: boolean;
 }) {
   return (
     <div className="flex min-h-0 w-full max-w-xl flex-1 items-center sm:max-w-2xl">
@@ -1825,30 +1777,39 @@ function StudyStartPage({ onStart, pending, hasStarted }: {
           <div className="absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-[var(--accent)] to-transparent" />
         </div>
         <div className="relative flex flex-col gap-4 sm:gap-5">
-          <h1 className="mb-2 text-center font-black uppercase tracking-[0.05em] text-[var(--foreground)] sm:mb-3">
-            <span className="block text-2xl sm:text-3xl">Welcome To</span>
-            <span className="mt-1 block whitespace-nowrap text-[clamp(1.1rem,6vw,2.5rem)] leading-none tracking-[0.03em] sm:text-4xl sm:tracking-[0.05em]">
-              The Humor Study
-              <span className="ml-0.5 inline-block align-super text-xs leading-none sm:ml-1 sm:text-lg">
-                TM
-              </span>
-            </span>
-          </h1>
-          <p className="text-base leading-8 text-[var(--foreground)]/92 sm:text-lg">
-            Like the captions you find funny.
-          </p>
-          <p className="text-base leading-8 text-[var(--foreground)]/92 sm:text-lg">
-            That&apos;s it. That&apos;s all you have to do.
-          </p>
-          <p className="rounded-xl border border-[var(--panel-border)] bg-[var(--surface-muted)] px-4 py-3 text-sm font-semibold leading-6 text-[var(--foreground)] sm:text-base">
-            Pass is on the left and Like is on the right: tap Pass or Like,
-            swipe left to pass or right to like, or use the left and right
-            arrow keys.
-          </p>
-          <p className="text-base leading-8 text-[var(--foreground)]/92 sm:text-lg">
-            Scroll through all the captions, then choose End Study on the
-            final page to save your completion and see your humor stats.
-          </p>
+          {!showInstructions ? (
+            <p className="text-center text-xs font-semibold uppercase tracking-[0.18em] text-[var(--muted)]">
+              {hasStarted ? "Your study is ready to continue" : "Ready to begin?"}
+            </p>
+          ) : null}
+          {showInstructions ? (
+            <>
+              <h1 className="mb-2 text-center font-black uppercase tracking-[0.05em] text-[var(--foreground)] sm:mb-3">
+                <span className="block text-2xl sm:text-3xl">Welcome To</span>
+                <span className="mt-1 block whitespace-nowrap text-[clamp(1.1rem,6vw,2.5rem)] leading-none tracking-[0.03em] sm:text-4xl sm:tracking-[0.05em]">
+                  The Humor Study
+                  <span className="ml-0.5 inline-block align-super text-xs leading-none sm:ml-1 sm:text-lg">
+                    TM
+                  </span>
+                </span>
+              </h1>
+              <p className="text-base leading-8 text-[var(--foreground)]/92 sm:text-lg">
+                Like the captions you find funny.
+              </p>
+              <p className="text-base leading-8 text-[var(--foreground)]/92 sm:text-lg">
+                That&apos;s it. That&apos;s all you have to do.
+              </p>
+              <p className="rounded-xl border border-[var(--panel-border)] bg-[var(--surface-muted)] px-4 py-3 text-sm font-semibold leading-6 text-[var(--foreground)] sm:text-base">
+                Pass is on the left and Like is on the right: tap Pass or Like,
+                swipe left to pass or right to like, or use the left and right
+                arrow keys.
+              </p>
+              <p className="text-base leading-8 text-[var(--foreground)]/92 sm:text-lg">
+                Scroll through all the captions, then choose End Study on the
+                final page to save your completion and see your humor stats.
+              </p>
+            </>
+          ) : null}
           <button type="button" onClick={onStart} disabled={pending}
             className="mt-2 rounded-xl bg-[var(--accent)] px-5 py-3 text-base font-semibold text-[var(--accent-contrast)] shadow-md transition hover:-translate-y-0.5 hover:bg-[var(--accent-strong)] hover:shadow-lg active:translate-y-px active:scale-[0.98] disabled:cursor-wait disabled:opacity-60 disabled:hover:translate-y-0 disabled:hover:shadow-md">
             {pending ? "Starting…" : hasStarted ? "Continue Study" : "Start Study"}
@@ -1917,7 +1878,7 @@ function HeartVoteButton({
   hasCurrentSavedVote: boolean;
   isPending: boolean;
   onHeart: () => void;
-  size?: "bar" | "inline";
+  size?: "bar" | "inline" | "side";
 }) {
   const HeartIcon = hasCurrentSavedVote ? HeartSolidIcon : HeartOutlineIcon;
   const shouldBurst = hasCurrentSavedVote && burstToken > 0;
@@ -1927,7 +1888,7 @@ function HeartVoteButton({
     x: number;
     y: number;
   } | null>(null);
-  const isInline = size === "inline";
+  const isInline = size !== "bar";
 
   useLayoutEffect(() => {
     let frameId: number | null = null;
@@ -1972,7 +1933,7 @@ function HeartVoteButton({
         type="button"
         data-heart-vote-control
         className={`relative isolate flex items-center justify-center transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-3 focus-visible:outline-[var(--accent-strong)] ${
-          isInline ? "h-12 w-12" : "h-14 w-14 sm:h-16 sm:w-16"
+          size === "side" ? "h-12 w-11" : isInline ? "h-12 w-12" : "h-14 w-14 sm:h-16 sm:w-16"
         } ${
           hasCurrentSavedVote
             ? "text-[var(--heart-active)]"
@@ -1981,13 +1942,11 @@ function HeartVoteButton({
           isPending ? "cursor-wait opacity-80 hover:translate-y-0 hover:scale-100" : ""
         }`}
         aria-label={
-          hasCurrentSavedVote
-            ? isPending
-              ? "Removing heart vote"
-              : "Remove heart vote"
-            : isPending
-              ? "Saving heart vote"
-              : "Heart this caption"
+          isPending
+            ? "Saving like and moving to the next caption"
+            : hasCurrentSavedVote
+              ? "Move to the next caption"
+              : "Like this caption and move to the next caption"
         }
         aria-pressed={hasCurrentSavedVote}
         disabled={isPending}
@@ -2022,152 +1981,24 @@ function HeartVoteButton({
   );
 }
 
-function SwipeDirectionLabel({ direction }: { direction: "pass" | "like" }) {
-  const isPass = direction === "pass";
-
-  return (
-    <div
-      data-swipe-direction-label={direction}
-      aria-hidden
-      className={`pointer-events-none flex w-9 shrink-0 select-none flex-col items-center justify-center gap-1 sm:w-16 lg:w-20 ${
-        isPass ? "text-rose-400" : "text-emerald-400"
-      }`}
-    >
-      <svg
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth={2.5}
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        className="h-7 w-7 sm:h-9 sm:w-9 lg:h-11 lg:w-11"
-      >
-        {isPass ? (
-          <path d="M15 5l-7 7 7 7" />
-        ) : (
-          <path d="M9 5l7 7-7 7" />
-        )}
-      </svg>
-      <span className="text-[10px] font-black uppercase tracking-wider sm:text-xs lg:text-sm">
-        {isPass ? "Pass" : "Like"}
-      </span>
-    </div>
-  );
-}
-
-function CaptionActionRow({
-  hasCurrentSavedVote,
-  isHeartPending,
-  onHeart,
-  onPass,
+function SideVoteButton({
+  onClick,
 }: {
-  hasCurrentSavedVote: boolean;
-  isHeartPending: boolean;
-  onHeart: () => void;
-  onPass: () => void;
+  onClick: () => void;
 }) {
   return (
-    <div className="flex w-full items-center justify-center gap-3">
-      <button
-        type="button"
-        onClick={onPass}
-        className="min-h-12 min-w-28 flex items-center justify-center gap-2 rounded-xl border border-[var(--panel-border)] bg-[var(--vote-panel-surface)] px-4 py-3 text-sm font-bold text-[var(--foreground)] transition hover:-translate-y-0.5 hover:border-[var(--accent)] hover:bg-[var(--accent)]/15 active:translate-y-px active:scale-[0.98]"
-      >
-        <span aria-hidden>←</span>
+    <button
+      type="button"
+      data-side-vote-control="pass"
+      aria-label="Pass this caption"
+      onClick={onClick}
+      className="flex h-16 w-11 shrink-0 flex-col items-center justify-center gap-1 rounded-xl text-rose-400 transition hover:bg-[var(--surface-muted)] hover:text-rose-300 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-strong)] active:scale-95 sm:h-20 sm:w-16"
+    >
+      <span aria-hidden className="text-2xl leading-none">←</span>
+      <span className="text-[9px] font-black uppercase tracking-wider sm:text-xs">
         Pass
-      </button>
-      <button
-        type="button"
-        data-heart-vote-control
-        disabled={isHeartPending}
-        aria-pressed={hasCurrentSavedVote}
-        onClick={onHeart}
-        className={`flex min-h-12 min-w-28 items-center justify-center gap-2 rounded-xl border px-4 py-3 text-sm font-bold transition hover:-translate-y-0.5 hover:border-rose-400 hover:bg-rose-500/15 active:translate-y-px active:scale-[0.98] disabled:cursor-wait disabled:opacity-70 ${
-          hasCurrentSavedVote
-            ? "border-rose-400 bg-rose-500/20 text-[var(--heart-active)]"
-            : "border-[var(--panel-border)] bg-[var(--vote-panel-surface)] text-[var(--foreground)]"
-        }`}
-      >
-        {hasCurrentSavedVote ? (
-          <HeartSolidIcon className="h-5 w-5" />
-        ) : (
-          <HeartOutlineIcon className="h-5 w-5" />
-        )}
-        {isHeartPending ? "Saving…" : "Like"}
-        <span aria-hidden>→</span>
-      </button>
-    </div>
-  );
-}
-
-function VoteButtonBar({
-  captionProgressLabel,
-  hasCurrentSavedVote,
-  isPending,
-  onHeart,
-  onPass,
-  showHeartFallback,
-}: {
-  captionProgressLabel: string | null;
-  hasCurrentSavedVote: boolean;
-  isPending: boolean;
-  onHeart: () => void;
-  onPass: () => void;
-  showHeartFallback: boolean;
-}) {
-  return (
-    <div
-      id="vote-button-bar-shell"
-      className="pointer-events-none fixed inset-x-0 bottom-0 z-40 bg-gradient-to-t from-[var(--vote-bar-from)] via-[var(--vote-bar-via)] to-transparent px-4 pt-2 sm:px-5 sm:pt-3"
-      style={{
-        paddingBottom: "calc(env(safe-area-inset-bottom, 0px) + 18px)",
-      }}
-    >
-      <div
-        id="vote-button-bar-inner"
-        className="mx-auto w-full max-w-xl px-4 sm:max-w-2xl sm:px-6 lg:max-w-3xl lg:px-0"
-      >
-        <div className="pointer-events-auto mx-auto flex w-full max-w-md flex-col items-center gap-2 rounded-[28px] border border-[var(--panel-border)] bg-[var(--vote-panel-surface)] px-4 py-3 shadow-[var(--vote-panel-shadow)] backdrop-blur-xl sm:px-5 sm:py-3.5">
-          {captionProgressLabel ? (
-            <p className="text-sm font-semibold tabular-nums text-[var(--foreground)]/88">
-              {captionProgressLabel}
-            </p>
-          ) : null}
-          {showHeartFallback ? (
-            <div className="flex w-full items-center justify-center gap-3">
-              <button
-                type="button"
-                onClick={onPass}
-                className="min-h-12 min-w-28 flex items-center justify-center gap-2 rounded-xl border border-[var(--panel-border)] bg-[var(--vote-panel-surface)] px-4 py-3 text-sm font-bold text-[var(--foreground)] transition hover:-translate-y-0.5 hover:border-[var(--accent)] hover:bg-[var(--accent)]/15 active:translate-y-px active:scale-[0.98]"
-              >
-                <span aria-hidden>←</span>
-                Pass
-              </button>
-              <button
-                type="button"
-                data-heart-vote-control
-                disabled={isPending}
-                aria-pressed={hasCurrentSavedVote}
-                onClick={onHeart}
-                className={`flex min-h-12 min-w-28 items-center justify-center gap-2 rounded-xl border px-4 py-3 text-sm font-bold transition hover:-translate-y-0.5 hover:border-rose-400 hover:bg-rose-500/15 active:translate-y-px active:scale-[0.98] disabled:cursor-wait disabled:opacity-70 ${
-                  hasCurrentSavedVote
-                    ? "border-rose-400 bg-rose-500/20 text-[var(--heart-active)]"
-                    : "border-[var(--panel-border)] bg-[var(--vote-panel-surface)] text-[var(--foreground)]"
-                }`}
-              >
-                {hasCurrentSavedVote ? (
-                  <HeartSolidIcon className="h-5 w-5" />
-                ) : (
-                  <HeartOutlineIcon className="h-5 w-5" />
-                )}
-                {isPending ? "Saving…" : "Like"}
-                <span aria-hidden>→</span>
-              </button>
-            </div>
-          ) : null}
-        </div>
-      </div>
-    </div>
+      </span>
+    </button>
   );
 }
 

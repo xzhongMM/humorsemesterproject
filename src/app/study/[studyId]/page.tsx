@@ -15,7 +15,11 @@ import {
   resolveNumericStudy,
 } from "@/lib/studies";
 import { createClient } from "@/lib/supabase/server";
-import { fetchStudyParticipations, isStudyCompleted } from "@/lib/study-participation";
+import {
+  fetchStudyParticipations,
+  hasStartedAnyStudy,
+  isStudyCompleted,
+} from "@/lib/study-participation";
 
 type PageParams = Promise<{
   studyId: string;
@@ -83,6 +87,12 @@ export default async function NumericStudyPage({
   const participation = participations[0] ?? null;
   if (participationError) {
     console.error("[NumericStudyPage] load participation failed", participationError);
+  }
+  const priorStudyResult = participation?.started_at
+    ? { hasStarted: true, error: null }
+    : await hasStartedAnyStudy(supabase, user.id);
+  if (priorStudyResult.error) {
+    console.error("[NumericStudyPage] load prior study participation failed", priorStudyResult.error);
   }
 
   if (studyResult.status === "expired" && !isStudyCompleted(participation) && !participationError) {
@@ -172,6 +182,7 @@ export default async function NumericStudyPage({
           initialTotalCaptionCount={captionOrder.length}
           loadError={!!activeStudyError}
           initialParticipation={participation}
+          hasSeenStudyInstructions={priorStudyResult.hasStarted}
           participationLoadError={!!participationError}
           reservedTopPx={56}
           studyId={studyResult.study.id}

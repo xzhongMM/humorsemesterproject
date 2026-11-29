@@ -6,6 +6,7 @@ import { signOut } from "@/app/profile-actions";
 import { AccountMenu } from "@/components/AccountMenu";
 import { SubmitButton } from "@/components/SubmitButton";
 import { PolicyLinks } from "@/components/PolicyLinks";
+import { NOTIFICATION_SETTINGS } from "@/lib/account-settings";
 import { DEMOGRAPHIC_SKIPS_COOKIE, readDemographicSkips } from "@/lib/demographic-skips";
 import { buildDemographicsPath, hasPendingDemographicQuestions } from "@/lib/demographics";
 import {
@@ -44,16 +45,43 @@ export default async function NotificationPreferencesPage({ searchParams }: {
   }
   const displayName = [profile?.first_name, profile?.last_name].filter(Boolean).join(" ").trim()
     || user.email || "your account";
+  const notificationStep = NOTIFICATION_SETTINGS.findIndex(({ name }) => name === question.name) + 1;
+  const notificationTotal = NOTIFICATION_SETTINGS.length;
 
   return (
     <div id="notification-preferences-root" className="relative flex h-[100svh] min-h-[100svh] flex-col overflow-hidden px-4 pt-6 pb-24 text-[var(--foreground)] sm:px-6">
       <main className="mx-auto flex min-h-0 w-full max-w-xl flex-1 items-center overflow-y-auto overscroll-contain py-4">
         <section className="glass-panel my-auto w-full shrink-0 rounded-3xl p-6 sm:p-8" aria-labelledby="notification-question">
+          <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[var(--muted)]">
+            Account setup · Reminder preferences
+          </p>
+          <div className="mt-3 flex items-center justify-between gap-3">
+            <p className="text-xs font-semibold text-[var(--muted)]">
+              Choice {notificationStep} of {notificationTotal}
+            </p>
+            <p className="text-xs text-[var(--muted)]">Optional</p>
+          </div>
+          <div
+            className="mt-2 h-1.5 overflow-hidden rounded-full bg-[var(--surface-muted)]"
+            role="progressbar"
+            aria-label="Reminder preference progress"
+            aria-valuemin={0}
+            aria-valuemax={notificationTotal}
+            aria-valuenow={notificationStep}
+          >
+            <div
+              className="h-full rounded-full bg-[var(--accent)] transition-[width]"
+              style={{ width: `${(notificationStep / notificationTotal) * 100}%` }}
+            />
+          </div>
           <h1 id="notification-question" className="text-2xl font-bold leading-snug">{questions[question.name]}</h1>
           <p className="mt-4 text-sm leading-6 text-[var(--muted)]">
             Reminders arrive daily at noon Eastern while an active public study is available for you to finish.
             {question.name === "notify_new_study_sms" ? " Text messages require a verified phone number in Settings. Message and data rates may apply." : ""}
             {question.name === "notify_new_study_phone_call" ? " Automated phone reminders require a verified phone number in Settings." : ""}
+          </p>
+          <p className="mt-2 text-sm leading-6 text-[var(--muted)]">
+            These reminders are optional. Skip leaves this choice unanswered, and you can change it later in Settings.
           </p>
           {question.name === "notify_new_study_sms" ? (
             <div className="mt-3 space-y-2 text-sm leading-6 text-[var(--muted)]">

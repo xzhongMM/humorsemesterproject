@@ -302,6 +302,7 @@ function createScenario({
   };
   let studyLoads = 0;
   const captionLoads = [];
+  const studyViewProps = [];
   const client = {
     auth: {
       getUser: async () => ({ data: { user: user ? { id: profileId } : null } }),
@@ -329,6 +330,11 @@ function createScenario({
       const query = {
         select: () => query,
         in: (key, values) => { filters.push((row) => values.includes(row[key])); return query; },
+        not: (key, operator, value) => {
+          if (operator === "is" && value === null) filters.push((row) => row[key] !== null && row[key] !== undefined);
+          return query;
+        },
+        limit: () => query,
         eq: (key, value) => {
           filterKeys.add(key);
           filters.push((row) => row[key] === value);
@@ -371,6 +377,19 @@ function createScenario({
     "@/components/DemographicQuestionCard": { DemographicQuestionCard: NullComponent },
     "@/lib/caption-images": { resolveStudyCaptionImageUrl: () => null },
   };
+  const captionVoteSection = loadModule("src/components/CaptionVoteSection.tsx", {
+    "./CaptionVoteFlow": { CaptionVoteFlow: NullComponent },
+    "@/lib/study-participation": participationModule,
+    "@/components/CompletedStudy": loadModule("src/components/CompletedStudy.tsx", {
+      "@/lib/study-stats": statsModule,
+    }),
+  });
+  imports["@/components/CaptionVoteSection"] = {
+    CaptionVoteSection: (props) => {
+      studyViewProps.push(props);
+      return require("react").createElement(captionVoteSection.CaptionVoteSection, props);
+    },
+  };
   imports["@/lib/studies"] = {
     ...studiesModule,
     fetchInitialActiveStudyCaptions: async (_client, _profileId, scope) => {
@@ -387,13 +406,6 @@ function createScenario({
   imports["@/lib/notification-preferences"] = loadModule("src/lib/notification-preferences.ts", imports);
   const demographics = loadModule("src/lib/demographics.ts", imports);
   imports["@/lib/demographics"] = demographics;
-  imports["@/components/CaptionVoteSection"] = loadModule("src/components/CaptionVoteSection.tsx", {
-    "./CaptionVoteFlow": { CaptionVoteFlow: NullComponent },
-    "@/lib/study-participation": participationModule,
-    "@/components/CompletedStudy": loadModule("src/components/CompletedStudy.tsx", {
-      "@/lib/study-stats": statsModule,
-    }),
-  });
   return {
     home: loadModule("src/app/page.tsx", imports).default,
     study: loadModule("src/app/study/[studyId]/page.tsx", imports).default,
@@ -402,6 +414,7 @@ function createScenario({
     callback: loadModule("src/app/auth/callback/route.ts", imports).GET,
     get studyLoads() { return studyLoads; },
     captionLoads,
+    studyViewProps,
     cookieValues,
   };
 }
@@ -624,6 +637,31 @@ test("malformed skip cookies are ignored", () => {
   }
 });
 
+test("demographic survey shows accessible question progress", () => {
+  const card = loadModule("src/components/DemographicQuestionCard.tsx", {
+    "next/navigation": { useRouter: () => ({ push() {} }) },
+    "@/app/demographics/actions": { saveDemographicQuestionAnswerSelection: async () => ({ success: true }) },
+    "@/lib/demographic-skips": {
+      DEMOGRAPHIC_SKIPS_COOKIE: "demographic_skips",
+      encodeDemographicSkips: () => "",
+    },
+  }).DemographicQuestionCard;
+  const html = renderToStaticMarkup(require("react").createElement(card, {
+    message: null,
+    next: "/",
+    profileId,
+    skipped: [],
+    questions: [
+      { id: "1", prompt: "First question", description: null, inputType: "choice", options: [] },
+      { id: "2", prompt: "Second question", description: null, inputType: "choice", options: [] },
+    ],
+  }));
+  assert.match(html, /Account setup · Participant survey/);
+  assert.match(html, /Question 1 of 2/);
+  assert.match(html, /role="progressbar"/);
+  assert.match(html, /aria-valuemax="2"/);
+});
+
 test("home marks only the current user's started-and-ended studies Completed", async () => {
   const scenario = createScenario({
     answered: [1, 2], studies: [studyRow(1), studyRow(2), studyRow(3)],
@@ -654,6 +692,61 @@ test("reopening a completed study shows saved stats without loading captions or 
   assert.match(html, /2,000 ms/);
   assert.doesNotMatch(html, /Start Study|Continue Study|End Study|No captions/);
   assert.deepEqual(scenario.captionLoads, []);
+});
+
+test("study instructions are only offered before a participant starts their first study", async () => {
+  const newParticipant = createScenario({ studies: [studyRow(1)] });
+  renderToStaticMarkup(await newParticipant.study({ params: Promise.resolve({ studyId: "1" }) }));
+  assert.equal(newParticipant.studyViewProps[0].hasSeenStudyInstructions, false);
+
+  const returningParticipant = createScenario({
+    studies: [studyRow(1), studyRow(2)],
+    participations: [{
+      profile_id: profileId,
+      study_id: 2,
+      started_at: "2026-10-01T12:00:00Z",
+      ended_at: null,
+    }],
+  });
+  renderToStaticMarkup(await returningParticipant.study({ params: Promise.resolve({ studyId: "1" }) }));
+  assert.equal(returningParticipant.studyViewProps[0].hasSeenStudyInstructions, true);
+});
+
+test("study start page hides the full instructions for returning participants", () => {
+  const flow = loadModule("src/components/CaptionVoteFlow.tsx", {
+    "@/app/study/actions": { endStudy() {}, saveStudyProgress() {}, startStudy() {} },
+    "@/components/CompletedStudy": { CompletedStudy: NullComponent },
+    "@/lib/study-caption-order": { STUDY_CAPTION_BATCH_SIZE: 60 },
+    "@/app/actions": {
+      loadMoreCaptionVoteCaptions() {},
+      removeCaptionVote() {},
+      saveCaptionNavigationEvent() {},
+      saveCaptionVote() {},
+    },
+    "@/lib/caption-votes": { HEART_VOTE_VALUE: "funny" },
+    "./SwipeVoteCard": { SwipeVoteCard: NullComponent },
+  }).CaptionVoteFlow;
+  const props = {
+    captionOrder: [captionId(1)],
+    captions: [{
+      id: captionId(1), isLiked: false, isSaved: false, content: "Caption",
+      imageSrc: null, studyCaptionMappingId: 1,
+    }],
+    initialStartOffset: 0,
+    initialNextOffset: null,
+    initialTotalCaptionCount: 1,
+    initialParticipation: null,
+    studyId: 1,
+  };
+  const render = (hasSeenStudyInstructions) => renderToStaticMarkup(
+    require("react").createElement(flow, { ...props, hasSeenStudyInstructions })
+  );
+  const firstVisit = render(false);
+  assert.match(firstVisit, /Welcome To/);
+  assert.match(firstVisit, /Pass is on the left and Like is on the right/);
+  const returnVisit = render(true);
+  assert.match(returnVisit, /Ready to begin\?/);
+  assert.doesNotMatch(returnVisit, /Welcome To|Pass is on the left/);
 });
 
 test("completed studies still show stats after expiration; unfinished studies stay expired", async () => {

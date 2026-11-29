@@ -18,6 +18,7 @@ export function CaptionVoteSection({
   initialNextOffset,
   initialTotalCaptionCount,
   initialParticipation,
+  hasSeenStudyInstructions,
   participationLoadError = false,
   loadError,
   reservedTopPx = 0,
@@ -30,6 +31,7 @@ export function CaptionVoteSection({
   initialNextOffset: number | null;
   initialTotalCaptionCount: number;
   initialParticipation: StudyParticipation | null;
+  hasSeenStudyInstructions: boolean;
   participationLoadError?: boolean;
   loadError: boolean;
   reservedTopPx?: number;
@@ -129,6 +131,7 @@ export function CaptionVoteSection({
             initialNextOffset={entry.initialNextOffset}
             initialTotalCaptionCount={entry.initialTotalCaptionCount}
             initialParticipation={entry.initialParticipation}
+            hasSeenStudyInstructions={hasSeenStudyInstructions}
             reservedTopPx={reservedTopPx}
             studyId={studyId}
           />
