@@ -3072,6 +3072,7 @@ export type Database = {
         Row: {
           created_by_user_id: string
           created_datetime_utc: string
+          account_setup_completed: boolean
           email: string | null
           first_name: string | null
           id: string
@@ -3089,6 +3090,7 @@ export type Database = {
         Insert: {
           created_by_user_id?: string
           created_datetime_utc?: string
+          account_setup_completed?: boolean
           email?: string | null
           first_name?: string | null
           id: string
@@ -3106,6 +3108,7 @@ export type Database = {
         Update: {
           created_by_user_id?: string
           created_datetime_utc?: string
+          account_setup_completed?: boolean
           email?: string | null
           first_name?: string | null
           id?: string

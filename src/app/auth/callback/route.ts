@@ -1,6 +1,7 @@
 import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 
+import { beginAccountSetup } from "@/lib/account-setup";
 import {
   buildDemographicsPath,
   hasPendingDemographicQuestions,
@@ -73,14 +74,17 @@ export async function GET(request: Request) {
     const {
       data: { user },
     } = await supabase.auth.getUser();
+    const accountSetup = user
+      ? await beginAccountSetup(supabase, user.id)
+      : { isFirstLogin: false, error: null };
 
-    if (user && (await fetchNotificationPreferences(supabase, user.id)).pending.length) {
+    if (user && accountSetup.isFirstLogin && (await fetchNotificationPreferences(supabase, user.id)).pending.length) {
       const response = NextResponse.redirect(new URL(buildNotificationPreferencesPath(next), redirectOrigin), 303);
       response.cookies.set({ name: "login_next", value: "", maxAge: 0, path: "/" });
       return response;
     }
 
-    if (user && (await hasPendingDemographicQuestions(supabase, user.id))) {
+    if (user && accountSetup.isFirstLogin && (await hasPendingDemographicQuestions(supabase, user.id))) {
       const demographicsUrl = new URL(
         buildDemographicsPath({ next }),
         redirectOrigin

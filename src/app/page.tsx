@@ -7,6 +7,7 @@ import { AccountMenu } from "@/components/AccountMenu";
 import { LocalDateTime } from "@/components/LocalDateTime";
 import { SubmitButton } from "@/components/SubmitButton";
 import { ThemeMenu } from "@/components/theme/ThemeMenu";
+import { markAccountSetupComplete } from "@/lib/account-setup";
 import { buildDemographicsPath, hasPendingDemographicQuestions } from "@/lib/demographics";
 import { DEMOGRAPHIC_SKIPS_COOKIE, readDemographicSkips } from "@/lib/demographic-skips";
 import { buildNotificationPreferencesPath, fetchNotificationPreferences, NOTIFICATION_SKIPS_COOKIE, readNotificationSkips } from "@/lib/notification-preferences";
@@ -42,18 +43,31 @@ export default async function Home({
   }
 
   const cookieStore = await cookies();
-  const skippedNotifications = readNotificationSkips(cookieStore.get(NOTIFICATION_SKIPS_COOKIE)?.value, user.id);
-  if ((await fetchNotificationPreferences(supabase, user.id, skippedNotifications)).pending.length) {
-    redirect(buildNotificationPreferencesPath("/"));
+  const { data: setupProfile, error: setupProfileError } = await supabase
+    .from("profiles")
+    .select("account_setup_completed")
+    .eq("id", user.id)
+    .maybeSingle();
+  if (setupProfileError) {
+    console.error("[Home] load account setup status failed", setupProfileError);
   }
 
-  const skippedQuestionIds = readDemographicSkips(
-    cookieStore.get(DEMOGRAPHIC_SKIPS_COOKIE)?.value,
-    user.id
-  );
+  if (setupProfile?.account_setup_completed !== true) {
+    const skippedNotifications = readNotificationSkips(cookieStore.get(NOTIFICATION_SKIPS_COOKIE)?.value, user.id);
+    if ((await fetchNotificationPreferences(supabase, user.id, skippedNotifications)).pending.length) {
+      redirect(buildNotificationPreferencesPath("/"));
+    }
 
-  if (await hasPendingDemographicQuestions(supabase, user.id, skippedQuestionIds)) {
-    redirect(buildDemographicsPath({ next: "/", skippedQuestionIds }));
+    const skippedQuestionIds = readDemographicSkips(
+      cookieStore.get(DEMOGRAPHIC_SKIPS_COOKIE)?.value,
+      user.id
+    );
+
+    if (await hasPendingDemographicQuestions(supabase, user.id, skippedQuestionIds)) {
+      redirect(buildDemographicsPath({ next: "/", skippedQuestionIds }));
+    }
+
+    await markAccountSetupComplete(supabase, user.id);
   }
 
   const [

@@ -289,7 +289,7 @@ function createScenario({
   const rows = {
     studies,
     study_participations: participations,
-    profiles: [{ id: profileId, first_name: "Test", last_name: "Participant", is_superadmin: false, notify_new_study_email: false, notify_new_study_sms: false, notify_new_study_phone_call: false, ...notificationPreferences }],
+    profiles: [{ id: profileId, first_name: "Test", last_name: "Participant", is_superadmin: false, account_setup_completed: false, notify_new_study_email: false, notify_new_study_sms: false, notify_new_study_phone_call: false, ...notificationPreferences }],
     demographic_questions: [{ id: 1, question: "First question" }, { id: 2, question: "Second question" }],
     demographic_answers: [{ id: 1, answer: "First answer" }, { id: 2, answer: "Second answer" }],
     demographic_answer_question_mapping: [
@@ -312,6 +312,7 @@ function createScenario({
       if (table === "studies") studyLoads += 1;
       const filters = [];
       const filterKeys = new Set();
+      let updateValues = null;
       let orderBy;
       const result = () => {
         if (!rows[table] || (profileLoadError && table === "profiles") || (loadError && table.startsWith("demographic")) || (studyLoadError && table === "studies") || (participationLoadError && table === "study_participations")) {
@@ -321,6 +322,7 @@ function createScenario({
           return { data: null, error: { message: "Unknown column" } };
         }
         const data = rows[table].filter((row) => filters.every((filter) => filter(row)));
+        if (updateValues) data.forEach((row) => Object.assign(row, updateValues));
         if (orderBy) data.sort((a, b) => a[orderBy] - b[orderBy]);
         return {
           data,
@@ -329,6 +331,7 @@ function createScenario({
       };
       const query = {
         select: () => query,
+        update: (values) => { updateValues = values; return query; },
         in: (key, values) => { filters.push((row) => values.includes(row[key])); return query; },
         not: (key, operator, value) => {
           if (operator === "is" && value === null) filters.push((row) => row[key] !== null && row[key] !== undefined);
@@ -350,8 +353,14 @@ function createScenario({
           return query;
         },
         order: (key) => { orderBy = key; return query; },
-        single: async () => ({ ...result(), data: result().data?.[0] ?? null }),
-        maybeSingle: async () => ({ ...result(), data: result().data?.[0] ?? null }),
+        single: async () => {
+          const response = result();
+          return { ...response, data: response.data?.[0] ?? null };
+        },
+        maybeSingle: async () => {
+          const response = result();
+          return { ...response, data: response.data?.[0] ?? null };
+        },
         then: (resolve, reject) => Promise.resolve(result()).then(resolve, reject),
       };
       return query;
@@ -362,6 +371,7 @@ function createScenario({
     "next/navigation": { redirect: (path) => { throw new Redirect(path); } },
     "next/server": { NextResponse: { redirect: (url, status) => ({ url, status, cookies: { set() {} } }) } },
     "@/lib/supabase/server": { createClient: async () => client },
+    "@/lib/account-setup": loadModule("src/lib/account-setup.ts"),
     "@/lib/study-participation": participationModule,
     "@/lib/url": urls,
     "@/lib/account-settings": settingsModule,
@@ -415,6 +425,7 @@ function createScenario({
     get studyLoads() { return studyLoads; },
     captionLoads,
     studyViewProps,
+    rows,
     cookieValues,
   };
 }
@@ -466,11 +477,15 @@ test("another account's skip preferences do not hide this user's questions", asy
   await assert.rejects(scenario.home({}), (error) => error instanceof Redirect && error.path.startsWith("/demographics?"));
 });
 
-test("a fresh login clears skips and asks previously skipped questions again", async () => {
+test("first login clears session skips and asks setup questions once", async () => {
   const scenario = createScenario({ skipped: skips.encodeDemographicSkips(profileId, ["1", "2"]) });
   const response = await scenario.callback(new Request("https://example.test/auth/callback?code=test-code"));
   assert.equal(response.url.pathname, "/demographics");
   assert.equal(scenario.cookieValues.has(skips.DEMOGRAPHIC_SKIPS_COOKIE), false);
+  assert.equal(scenario.rows.profiles[0].account_setup_completed, true);
+
+  const secondLogin = await scenario.callback(new Request("https://example.test/auth/callback?code=test-code"));
+  assert.equal(secondLogin.url.pathname, "/");
 });
 
 test("login prompts NULL notifications before demographics and preserves a direct study destination", async () => {
@@ -482,19 +497,25 @@ test("login prompts NULL notifications before demographics and preserves a direc
   assert.equal(scenario.studyLoads, 0);
 });
 
-test("a fresh successful login clears notification skips and asks skipped NULL choices again", async () => {
+test("first login clears notification skips and prompts only once", async () => {
   const cookie = encodeURIComponent(JSON.stringify({ profileId, preferences: ["notify_new_study_email"] }));
   const scenario = createScenario({ answered: [1, 2], notificationSkips: cookie, notificationPreferences: { notify_new_study_email: null } });
-  assert.match(renderToStaticMarkup(await scenario.home({})), /No active studies/);
   const response = await scenario.callback(new Request("https://example.test/auth/callback?code=test-code"));
   assert.equal(response.url.pathname, "/notification-preferences");
   assert.equal(scenario.cookieValues.has("notification_skips"), false);
+  assert.equal(scenario.rows.profiles[0].account_setup_completed, true);
+  assert.equal(scenario.rows.profiles[0].notify_new_study_email, null, "skipping must not grant or record notification consent");
+  const secondLogin = await scenario.callback(new Request("https://example.test/auth/callback?code=test-code"));
+  assert.equal(secondLogin.url.pathname, "/");
 });
 
-test("home prompts unanswered notifications even with no active studies", async () => {
+test("home prompts unanswered setup questions once, then remembers completion", async () => {
   const scenario = createScenario({ answered: [1, 2], notificationPreferences: { notify_new_study_phone_call: null } });
   await assert.rejects(scenario.home({}), (error) => error.path === "/notification-preferences?next=%2F");
   assert.equal(scenario.studyLoads, 0);
+
+  scenario.rows.profiles[0].account_setup_completed = true;
+  assert.match(renderToStaticMarkup(await scenario.home({})), /No active studies/);
 });
 
 test("failed login retains notification skips and unavailable preference data fails open", async (t) => {
