@@ -8,6 +8,7 @@ import {
   useState,
   type CSSProperties,
   type PointerEvent as ReactPointerEvent,
+  type ReactNode,
 } from "react";
 
 import { buildThumbnailVariants } from "@/lib/thumbnails";
@@ -63,6 +64,7 @@ function isMatchingTapRecord({
 }
 
 export function SwipeVoteCard({
+  actionRow,
   captionId,
   content,
   imageSrc,
@@ -73,6 +75,7 @@ export function SwipeVoteCard({
   reservedBottomPx = 280,
   reservedTopPx = 0,
 }: {
+  actionRow?: ReactNode;
   captionId: string;
   content: string | null;
   imageSrc: string | null;
@@ -263,7 +266,8 @@ export function SwipeVoteCard({
     const measuredHeight = viewportHeight || 720;
     const isShort = measuredHeight < 740;
     const isTiny = measuredHeight < 540;
-    const captionReserve = isTiny ? 88 : isShort ? 100 : 112;
+    const actionRowReserve = actionRow ? (isTiny ? 54 : isShort ? 60 : 64) : 0;
+    const captionReserve = (isTiny ? 88 : isShort ? 100 : 112) + actionRowReserve;
     const reserved = reservedBottomPx + reservedTopPx + captionReserve;
     const minHeight = isTiny ? 132 : isShort ? 168 : 220;
     const available = Math.max(minHeight, measuredHeight - reserved);
@@ -278,6 +282,7 @@ export function SwipeVoteCard({
       minHeight,
     } satisfies CSSProperties;
   }, [
+    actionRow,
     containerWidth,
     imageRatio,
     reservedBottomPx,
@@ -552,6 +557,16 @@ export function SwipeVoteCard({
                   onError={handleImageError}
                 />
               ) : null}
+            </div>
+          ) : null}
+          {actionRow ? (
+            <div
+              id="caption-card-actions"
+              className={`w-full transition-opacity duration-300 ${
+                isContentVisible ? "opacity-100" : "opacity-0"
+              }`}
+            >
+              {actionRow}
             </div>
           ) : null}
         </div>
