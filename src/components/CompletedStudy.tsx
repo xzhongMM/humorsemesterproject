@@ -29,19 +29,21 @@ export function CompletedStudy({ participation }: { participation: StudyParticip
                 <StatCard label="Upvote percentage" value={`${percentage}%`} />
                 <StatCard label="Captions liked" value={stats.likedCount.toLocaleString("en-US")} />
                 <StatCard label="Captions viewed" value={stats.viewedCount.toLocaleString("en-US")} />
-                {stats.passedCaptions ? (
-                  <StatCard label="Captions passed" value={stats.passedCaptions.length.toLocaleString("en-US")} />
-                ) : null}
-                {stats.skippedCaptions ? (
-                  <StatCard label="Captions skipped" value={stats.skippedCaptions.length.toLocaleString("en-US")} />
+                {stats.passedCaptions && stats.skippedCaptions ? (
+                  <StatCard
+                    label="Captions passed (including skipped)"
+                    value={(stats.passedCaptions.length + stats.skippedCaptions.length).toLocaleString("en-US")}
+                  />
                 ) : null}
               </div>
               {stats.likedCaptions && stats.passedCaptions && stats.skippedCaptions ? (
                 <div className="mt-6 space-y-3">
                   <h2 className="text-lg font-bold">Your caption choices</h2>
                   <DecisionDetails title="Liked" captions={stats.likedCaptions} />
-                  <DecisionDetails title="Passed" captions={stats.passedCaptions} />
-                  <DecisionDetails title="Skipped" captions={stats.skippedCaptions} />
+                  <DecisionDetails
+                    title="Passed (including skipped)"
+                    captions={[...stats.passedCaptions, ...stats.skippedCaptions]}
+                  />
                 </div>
               ) : (
                 <p className="mt-6 text-sm text-[var(--muted)]">

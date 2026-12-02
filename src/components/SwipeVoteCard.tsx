@@ -67,7 +67,6 @@ export function SwipeVoteCard({
   actionRow,
   captionId,
   content,
-  decisionLabel,
   imageSrc,
   onDoubleTapHeart,
   onSwipeLike,
@@ -79,7 +78,6 @@ export function SwipeVoteCard({
   actionRow?: ReactNode;
   captionId: string;
   content: string | null;
-  decisionLabel?: string | null;
   imageSrc: string | null;
   onDoubleTapHeart?: () => void;
   onSwipeLike?: () => void;
@@ -528,11 +526,6 @@ export function SwipeVoteCard({
             transform: `translateX(${swipeOffsetX}px) rotate(${swipeOffsetX / 28}deg)`,
           }}
         >
-          {decisionLabel ? (
-            <p className="rounded-full border border-[var(--panel-border)] bg-[var(--surface-muted)] px-3 py-1 text-[10px] font-bold uppercase tracking-[0.16em] text-[var(--soft)] sm:text-xs">
-              {decisionLabel}
-            </p>
-          ) : null}
           <div
             id="caption-card-caption"
             className={`w-full cursor-pointer select-none text-center transition-opacity duration-300 ${

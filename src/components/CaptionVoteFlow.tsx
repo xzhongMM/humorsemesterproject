@@ -9,6 +9,8 @@ import {
   useRef,
   useState,
   type CSSProperties,
+  type Ref,
+  type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -48,6 +50,7 @@ export type CaptionForVote = {
 
 const VOTE_SESSION_STORAGE_KEY = "captionVoteSessionId";
 const SELECTION_ADVANCE_COOLDOWN_MS = 400;
+const DECISION_CHANGE_TRANSITION_MS = 320;
 const BASE_SCREEN_BOTTOM_PADDING_PX = 24;
 const STANDALONE_PROGRESS_GUTTER_PX = 34;
 const TOUCH_NAVIGATION_THRESHOLD_PX = 52;
@@ -439,6 +442,11 @@ export function CaptionVoteFlow({
   const participationPendingRef = useRef(false);
   const progressSaveChainRef = useRef<Promise<void>>(Promise.resolve());
   const lastSelectionAdvanceAtMsRef = useRef(0);
+  const decisionTransitionTimeoutIdRef = useRef<number | null>(null);
+  const decisionTransitionActiveRef = useRef(false);
+  const voteControlsRef = useRef<HTMLDivElement>(null);
+  const passButtonRef = useRef<HTMLButtonElement>(null);
+  const likeButtonRef = useRef<HTMLButtonElement>(null);
   const [error, setError] = useState<string | null>(null);
   const [captionFlipDirection, setCaptionFlipDirection] =
     useState<CaptionFlipDirection>("forward");
@@ -457,6 +465,11 @@ export function CaptionVoteFlow({
   const [captionDecisions, setCaptionDecisions] = useState<
     Record<string, StudyCaptionDecision>
   >(() => createPersistedDecisionLookup(captions));
+  const [decisionTransition, setDecisionTransition] = useState<{
+    voteKey: string;
+    from: "liked" | "passed";
+    to: "liked" | "passed";
+  } | null>(null);
   const [decisionConfirmation, setDecisionConfirmation] = useState<string | null>(null);
   const activeVoteTimeMs = useRef(0);
   const activeVoteStartedAtMs = useRef<number | null>(
@@ -536,6 +549,9 @@ export function CaptionVoteFlow({
       }
       if (decisionConfirmationTimeoutIdRef.current !== null) {
         window.clearTimeout(decisionConfirmationTimeoutIdRef.current);
+      }
+      if (decisionTransitionTimeoutIdRef.current !== null) {
+        window.clearTimeout(decisionTransitionTimeoutIdRef.current);
       }
     };
   }, []);
@@ -638,7 +654,12 @@ export function CaptionVoteFlow({
   }, []);
 
   const syncVoteTimer = useCallback(() => {
-    if (isStartPageVisible || currentVoteStatus || isShowingCompletionPage) {
+    if (
+      isStartPageVisible ||
+      currentVoteStatus ||
+      isShowingCompletionPage ||
+      decisionTransitionActiveRef.current
+    ) {
       pauseVoteTimer();
       return;
     }
@@ -702,7 +723,11 @@ export function CaptionVoteFlow({
   }, []);
 
   const syncNavigationTimer = useCallback(() => {
-    if (isStartPageVisible || isShowingCompletionPage) {
+    if (
+      isStartPageVisible ||
+      isShowingCompletionPage ||
+      decisionTransitionActiveRef.current
+    ) {
       pauseNavigationTimer();
       return;
     }
@@ -1204,6 +1229,7 @@ export function CaptionVoteFlow({
   const navigateToRelativeCaption = useCallback(
     (offset: -1 | 1, inputMethod: VoteInputMethod, markForwardAsSkipped = true) => {
       if (
+        decisionTransitionActiveRef.current ||
         participationPendingRef.current ||
         isLoadingMoreCaptions ||
         participation?.ended_at
@@ -1631,11 +1657,39 @@ export function CaptionVoteFlow({
     triggerHeartBurst,
   ]);
 
+  const animateDecisionChangeAndAdvance = useCallback(
+    (
+      voteKey: string,
+      from: "liked" | "passed",
+      to: "liked" | "passed",
+      inputMethod: VoteInputMethod
+    ) => {
+      decisionTransitionActiveRef.current = true;
+      pauseVoteTimer();
+      pauseNavigationTimer();
+      setDecisionTransition({ voteKey, from, to });
+      decisionTransitionTimeoutIdRef.current = window.setTimeout(() => {
+        decisionTransitionTimeoutIdRef.current = null;
+        decisionTransitionActiveRef.current = false;
+        setDecisionTransition(null);
+        navigateToRelativeCaption(1, inputMethod, false);
+      }, DECISION_CHANGE_TRANSITION_MS);
+    },
+    [navigateToRelativeCaption, pauseNavigationTimer, pauseVoteTimer]
+  );
+
   // A short cooldown prevents repeated input from selecting the caption that
   // has just moved into view.
   const likeAndAdvance = useCallback(
     (inputMethod: VoteInputMethod) => {
-      if (participationPendingRef.current || !current || !currentVoteKey) {
+      if (
+        decisionTransitionActiveRef.current ||
+        participationPendingRef.current ||
+        !current ||
+        !currentVoteKey ||
+        currentVoteStatus === "saving" ||
+        currentVoteStatus === "removing"
+      ) {
         return;
       }
 
@@ -1645,9 +1699,15 @@ export function CaptionVoteFlow({
       }
       lastSelectionAdvanceAtMsRef.current = nowMs;
 
+      const isChangingFromPass = currentDecision === "passed";
       if (!currentVoteStatus) handleHeartVote(inputMethod);
       else if (currentDecision !== "liked") {
         recordCaptionDecision(current, "liked", true);
+      }
+
+      if (isChangingFromPass) {
+        animateDecisionChangeAndAdvance(currentVoteKey, "passed", "liked", inputMethod);
+        return;
       }
 
       navigateToRelativeCaption(1, inputMethod, false);
@@ -1657,9 +1717,10 @@ export function CaptionVoteFlow({
       currentDecision,
       currentVoteKey,
       currentVoteStatus,
-      handleHeartVote,
       navigateToRelativeCaption,
+      handleHeartVote,
       recordCaptionDecision,
+      animateDecisionChangeAndAdvance,
     ]
   );
 
@@ -1673,20 +1734,67 @@ export function CaptionVoteFlow({
 
   const handlePassVote = useCallback(
     (inputMethod: VoteInputMethod) => {
-      if (participationPendingRef.current || !current || !currentVoteKey) return;
+      if (
+        decisionTransitionActiveRef.current ||
+        participationPendingRef.current ||
+        !current ||
+        !currentVoteKey ||
+        currentVoteStatus === "saving" ||
+        currentVoteStatus === "removing"
+      ) return;
       const nowMs = Date.now();
       if (nowMs - lastSelectionAdvanceAtMsRef.current < SELECTION_ADVANCE_COOLDOWN_MS) {
         return;
       }
       lastSelectionAdvanceAtMsRef.current = nowMs;
+      const isChangingFromLike = currentDecision === "liked";
+      const shouldRemoveSavedVote = currentVoteStatus === "saved";
       recordCaptionDecision(current, "passed", true);
+      if (shouldRemoveSavedVote) {
+        setPendingCount((count) => count + 1);
+        setVoteStatus(currentVoteKey, "removing");
+        void removeCaptionVote({
+          captionId: current.id,
+          studyCaptionMappingId: current.studyCaptionMappingId,
+        })
+          .then((result) => {
+            if (!result.success) {
+              setVoteStatus(currentVoteKey, "saved");
+              setError(result.error ?? "We couldn't remove your vote. Please try again.");
+              return;
+            }
+            setVoteStatus(currentVoteKey, null);
+          })
+          .catch((err) => {
+            console.error("[CaptionVoteFlow] remove vote after passing failed", err);
+            setVoteStatus(currentVoteKey, "saved");
+            setError("We couldn't remove your vote. Please try again.");
+          })
+          .finally(() => {
+            setPendingCount((count) => Math.max(0, count - 1));
+          });
+      }
+      if (isChangingFromLike) {
+        animateDecisionChangeAndAdvance(currentVoteKey, "liked", "passed", inputMethod);
+        return;
+      }
       navigateToRelativeCaption(1, inputMethod, false);
     },
-    [current, currentVoteKey, navigateToRelativeCaption, recordCaptionDecision]
+    [
+      current,
+      currentDecision,
+      currentVoteKey,
+      currentVoteStatus,
+      navigateToRelativeCaption,
+      recordCaptionDecision,
+      setVoteStatus,
+      animateDecisionChangeAndAdvance,
+    ]
   );
 
   const handleCardDoubleTapHeart = useCallback(() => {
     if (
+      decisionTransitionActiveRef.current ||
       !current ||
       !currentVoteKey ||
       currentVoteStatus === "saving" ||
@@ -1867,54 +1975,75 @@ export function CaptionVoteFlow({
         />
       ) : (
         <>
-          <div className="flex w-full flex-1 min-h-0 items-stretch gap-1 sm:gap-3">
-            <SwipeDirectionLabel
-              direction="pass"
-              onClick={() => handlePassVote("button")}
-              disabled={isCurrentVoteSaving || isCurrentVoteRemoving}
-              pressed={currentDecision === "passed"}
-            />
-            <div className="caption-flip-stage flex min-w-0 flex-1 items-center">
-              <div
-                key={current.id}
-                className={`caption-flip-card caption-flip-card--${captionFlipDirection} flex h-full w-full items-center`}
-              >
-                <SwipeVoteCard
-                  captionId={current.id}
-                  content={current.content}
-                  decisionLabel={
-                    currentDecision
-                      ? currentDecision === "skipped"
-                        ? "Skipped previously"
-                        : `Previously ${currentDecision}`
-                      : null
-                  }
-                  imageSrc={current.imageSrc}
-                  onDoubleTapHeart={handleCardDoubleTapHeart}
-                  onSwipeLike={handleSwipeLike}
-                  onSwipePass={() => handlePassVote("swipe")}
-                  preloadImageUrls={preloadImageUrls}
-                  reservedBottomPx={contentBottomPaddingPx}
-                  reservedTopPx={reservedTopPx + errorReservePx}
-                />
+          <div className="flex w-full min-h-0 flex-1 flex-col items-center">
+            <div
+              ref={voteControlsRef}
+              className="relative flex w-full flex-1 min-h-0 items-stretch gap-1 sm:gap-3"
+            >
+              <SwipeDirectionLabel
+                direction="pass"
+                buttonRef={passButtonRef}
+                onClick={() => handlePassVote("button")}
+                disabled={
+                  isCurrentVoteSaving ||
+                  isCurrentVoteRemoving ||
+                  decisionTransitionActiveRef.current
+                }
+                pressed={
+                  currentDecision === "passed" &&
+                  decisionTransition?.voteKey !== currentVoteKey
+                }
+              />
+              <div className="caption-flip-stage flex min-w-0 flex-1 items-center">
+                <div
+                  key={current.id}
+                  className={`caption-flip-card caption-flip-card--${captionFlipDirection} flex h-full w-full items-center`}
+                >
+                  <SwipeVoteCard
+                    captionId={current.id}
+                    content={current.content}
+                    imageSrc={current.imageSrc}
+                    onDoubleTapHeart={handleCardDoubleTapHeart}
+                    onSwipeLike={handleSwipeLike}
+                    onSwipePass={() => handlePassVote("swipe")}
+                    preloadImageUrls={preloadImageUrls}
+                    reservedBottomPx={contentBottomPaddingPx}
+                    reservedTopPx={reservedTopPx + errorReservePx}
+                  />
+                </div>
               </div>
+              <SwipeDirectionLabel
+                direction="like"
+                buttonRef={likeButtonRef}
+                onClick={handleLikeVote}
+                disabled={
+                  isCurrentVoteSaving ||
+                  isCurrentVoteRemoving ||
+                  decisionTransitionActiveRef.current
+                }
+                pressed={
+                  (currentDecision === "liked" ||
+                    (!currentDecision && hasCurrentSavedVote)) &&
+                  decisionTransition?.voteKey !== currentVoteKey
+                }
+              />
+              {decisionTransition?.voteKey === currentVoteKey ? (
+                <DecisionChangeHighlight
+                  from={decisionTransition.from}
+                  to={decisionTransition.to}
+                  controlsRef={voteControlsRef}
+                  passButtonRef={passButtonRef}
+                  likeButtonRef={likeButtonRef}
+                />
+              ) : null}
             </div>
-            <SwipeDirectionLabel
-              direction="like"
-              onClick={handleLikeVote}
-              disabled={isCurrentVoteSaving || isCurrentVoteRemoving}
-              pressed={
-                currentDecision === "liked" ||
-                (!currentDecision && hasCurrentSavedVote)
-              }
-            />
+            <p
+              aria-live="polite"
+              className="min-h-5 w-full shrink-0 text-center text-xs font-semibold text-[var(--soft)]"
+            >
+              {decisionConfirmation ?? ""}
+            </p>
           </div>
-          <p
-            aria-live="polite"
-            className="min-h-5 w-full text-center text-xs font-semibold text-[var(--soft)]"
-          >
-            {decisionConfirmation ?? ""}
-          </p>
         </>
       )}
       {shouldShowCaptionProgress && captionProgressLabel ? (
@@ -2146,13 +2275,107 @@ function HeartVoteButton({
   );
 }
 
+function DecisionChangeHighlight({
+  from,
+  to,
+  controlsRef,
+  passButtonRef,
+  likeButtonRef,
+}: {
+  from: "liked" | "passed";
+  to: "liked" | "passed";
+  controlsRef: RefObject<HTMLDivElement | null>;
+  passButtonRef: RefObject<HTMLButtonElement | null>;
+  likeButtonRef: RefObject<HTMLButtonElement | null>;
+}) {
+  const highlightRef = useRef<HTMLSpanElement>(null);
+  const [position, setPosition] = useState<{
+    left: number;
+    top: number;
+    width: number;
+    height: number;
+    distanceX: number;
+  } | null>(null);
+
+  useLayoutEffect(() => {
+    const controls = controlsRef.current;
+    const fromButton = from === "passed" ? passButtonRef.current : likeButtonRef.current;
+    const toButton = to === "passed" ? passButtonRef.current : likeButtonRef.current;
+    if (!controls || !fromButton || !toButton) return;
+
+    const controlsRect = controls.getBoundingClientRect();
+    const fromRect = fromButton.getBoundingClientRect();
+    const toRect = toButton.getBoundingClientRect();
+    const centerX = fromRect.left + fromRect.width / 2;
+    const centerY = fromRect.top + fromRect.height / 2;
+
+    setPosition({
+      left: centerX - controlsRect.left - fromRect.width / 2,
+      top: centerY - controlsRect.top - fromRect.height / 2,
+      width: fromRect.width,
+      height: fromRect.height,
+      distanceX: toRect.left + toRect.width / 2 - centerX,
+    });
+  }, [controlsRef, from, likeButtonRef, passButtonRef, to]);
+
+  useLayoutEffect(() => {
+    const highlight = highlightRef.current;
+    if (!highlight || !position) return;
+
+    const animation = highlight.animate(
+      [
+        {
+          transform: "translate3d(0, 0, 0)",
+          backgroundColor: getDecisionHighlightColor(from),
+        },
+        {
+          transform: `translate3d(${position.distanceX}px, 0, 0)`,
+          backgroundColor: getDecisionHighlightColor(to),
+        },
+      ],
+      {
+        duration: DECISION_CHANGE_TRANSITION_MS,
+        easing: "cubic-bezier(0.2, 0.75, 0.25, 1)",
+        fill: "forwards",
+      }
+    );
+
+    return () => animation.cancel();
+  }, [from, position, to]);
+
+  if (!position) return null;
+
+  return (
+    <span
+      ref={highlightRef}
+      aria-hidden
+      className="pointer-events-none absolute z-10 rounded-full shadow-[0_0_18px_rgba(251,113,133,0.2)]"
+      style={{
+        left: position.left,
+        top: position.top,
+        width: position.width,
+        height: position.height,
+        backgroundColor: getDecisionHighlightColor(from),
+      }}
+    />
+  );
+}
+
+function getDecisionHighlightColor(decision: "liked" | "passed") {
+  return decision === "passed"
+    ? "rgba(251, 113, 133, 0.2)"
+    : "rgba(52, 211, 153, 0.2)";
+}
+
 function SwipeDirectionLabel({
   direction,
+  buttonRef,
   disabled = false,
   onClick,
   pressed,
 }: {
   direction: "pass" | "like";
+  buttonRef?: Ref<HTMLButtonElement>;
   disabled?: boolean;
   onClick: () => void;
   pressed?: boolean;
@@ -2161,6 +2384,7 @@ function SwipeDirectionLabel({
 
   return (
     <button
+      ref={buttonRef}
       type="button"
       data-swipe-direction-label={direction}
       data-side-vote-control={direction}
@@ -2177,14 +2401,14 @@ function SwipeDirectionLabel({
       aria-pressed={pressed}
       disabled={disabled}
       onClick={onClick}
-      className={`flex min-h-16 w-11 shrink-0 select-none flex-col items-center justify-center gap-1 rounded-xl border transition hover:scale-105 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-strong)] disabled:cursor-wait disabled:opacity-70 sm:min-h-20 sm:w-16 lg:w-20 ${
+      className={`flex h-12 w-12 shrink-0 select-none flex-col items-center justify-center gap-0.5 self-center rounded-full transition hover:scale-105 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-strong)] disabled:cursor-wait disabled:opacity-70 sm:h-14 sm:w-14 lg:h-16 lg:w-16 ${
         isPass
           ? pressed
-            ? "border-rose-400/50 bg-rose-400/10 text-rose-300 shadow-[0_0_22px_rgba(251,113,133,0.18)]"
-            : "border-transparent text-rose-400 hover:border-rose-400/30 hover:bg-rose-400/5 hover:text-rose-300"
+            ? "bg-rose-400/20 text-rose-300 shadow-[0_0_18px_rgba(251,113,133,0.14)]"
+            : "bg-transparent text-rose-400 hover:bg-rose-400/10 hover:text-rose-300"
           : pressed
-            ? "border-[var(--heart-active)]/50 bg-[var(--heart-active)]/10 text-[var(--heart-active)] shadow-[0_0_22px_var(--heart-shadow)]"
-            : "border-transparent text-emerald-400 hover:border-emerald-400/30 hover:bg-emerald-400/5 hover:text-emerald-300"
+            ? "bg-emerald-400/20 text-emerald-300 shadow-[0_0_18px_rgba(52,211,153,0.14)]"
+            : "bg-transparent text-emerald-400 hover:bg-emerald-400/10 hover:text-emerald-300"
       }`}
     >
       <svg
@@ -2194,7 +2418,7 @@ function SwipeDirectionLabel({
         strokeWidth={2.5}
         strokeLinecap="round"
         strokeLinejoin="round"
-        className="h-7 w-7 sm:h-9 sm:w-9 lg:h-11 lg:w-11"
+        className="h-6 w-6 sm:h-7 sm:w-7 lg:h-8 lg:w-8"
       >
         {isPass ? (
           <path d="M15 5l-7 7 7 7" />
@@ -2202,8 +2426,8 @@ function SwipeDirectionLabel({
           <path d="M9 5l7 7-7 7" />
         )}
       </svg>
-      <span className="text-[10px] font-black uppercase tracking-wider sm:text-xs lg:text-sm">
-        {pressed ? (isPass ? "Passed" : "Liked") : isPass ? "Pass" : "Like"}
+      <span className="text-[9px] font-black uppercase tracking-wider sm:text-[10px]">
+        {isPass ? "Pass" : "Like"}
       </span>
     </button>
   );

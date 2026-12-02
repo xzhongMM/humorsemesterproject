@@ -764,8 +764,12 @@ test("study start page hides the full instructions for returning participants", 
     initialParticipation: null,
     studyId: 1,
   };
-  const render = (hasSeenStudyInstructions) => renderToStaticMarkup(
-    require("react").createElement(flow, { ...props, hasSeenStudyInstructions })
+  const render = (hasSeenStudyInstructions, decision = null) => renderToStaticMarkup(
+    require("react").createElement(flow, {
+      ...props,
+      captions: props.captions.map((caption) => ({ ...caption, decision })),
+      hasSeenStudyInstructions,
+    })
   );
   const firstVisit = render(false);
   assert.match(firstVisit, /Welcome To/);
@@ -786,6 +790,26 @@ test("study start page hides the full instructions for returning participants", 
   assert.match(resumedStudy, /data-caption-id=/);
   assert.match(resumedStudy, /Pass this caption/);
   assert.doesNotMatch(resumedStudy, /Continue Study|Your study is ready to continue/);
+  const renderCaptionDecision = (decision) => renderToStaticMarkup(
+    require("react").createElement(flow, {
+      ...props,
+      captions: props.captions.map((caption) => ({ ...caption, decision })),
+      hasSeenStudyInstructions: true,
+      initialParticipation: {
+        profile_id: profileId,
+        study_id: 1,
+        started_at: "2026-10-01T12:00:00Z",
+        ended_at: null,
+      },
+    })
+  );
+  const liked = renderCaptionDecision("liked");
+  const passed = renderCaptionDecision("passed");
+  const skipped = renderCaptionDecision("skipped");
+  assert.match(liked, /bg-emerald-400\/20/);
+  assert.match(passed, /bg-rose-400\/20/);
+  assert.doesNotMatch(skipped, /bg-(?:emerald|rose)-400\/20/);
+  assert.doesNotMatch(liked, /Previous meme: swipe down|Skip to next meme: swipe up/);
 });
 
 test("completed studies still show stats after expiration; unfinished studies stay expired", async () => {
@@ -824,6 +848,41 @@ test("stats validation rejects incomplete or invalid data and keeps real zero va
     skippedCaptions: [],
   };
   assert.deepEqual(statsModule.parseStudyStats(withDetails), withDetails);
+});
+
+test("completion summary counts skipped captions as passes and shows their details under Passed", () => {
+  const completedStudy = loadModule("src/components/CompletedStudy.tsx", {
+    "@/lib/study-stats": statsModule,
+    "next/link": {
+      default: ({ children, ...props }) => require("react").createElement("a", props, children),
+    },
+    "next/image": {
+      default: (props) => require("react").createElement("img", props),
+    },
+  }).CompletedStudy;
+  const stats = {
+    likedCount: 1,
+    viewedCount: 4,
+    medianVoteTimeMs: null,
+    medianNavigationTimeMs: null,
+    likedCaptions: [{
+      captionId: captionId(1), content: "Liked", decision: "liked", imageSrc: null, mappingId: 1,
+    }],
+    passedCaptions: [{
+      captionId: captionId(2), content: "Passed", decision: "passed", imageSrc: null, mappingId: 2,
+    }],
+    skippedCaptions: [{
+      captionId: captionId(3), content: "Skipped", decision: "skipped", imageSrc: null, mappingId: 3,
+    }],
+  };
+  const html = renderToStaticMarkup(require("react").createElement(completedStudy, {
+    participation: { completion_stats: stats },
+  }));
+  assert.match(html, /Captions passed \(including skipped\)/);
+  assert.match(html, />2</);
+  assert.match(html, /Passed \(including skipped\)/);
+  assert.match(html, /Skipped/);
+  assert.doesNotMatch(html, /Captions skipped/);
 });
 
 test("progress lookup failures are visible and do not open an untracked study", async (t) => {
