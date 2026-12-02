@@ -13,6 +13,7 @@ export const STUDY_VOTE_VALUES = [
 
 export type VoteInputMethod = (typeof VOTE_INPUT_METHODS)[number];
 export type StudyVoteValue = (typeof STUDY_VOTE_VALUES)[number];
+export type StudyCaptionDecision = "liked" | "passed" | "skipped";
 export type LegacyCaptionVoteValue = -1 | 1;
 
 export function mapStudyVoteToCaptionVote(

@@ -152,6 +152,7 @@ export default async function NumericStudyPage({
     id: caption.id,
     isLiked: caption.is_liked,
     isSaved: caption.is_saved,
+    decision: caption.decision,
     content: caption.content,
     imageSrc: resolveStudyCaptionImageUrl(caption),
     studyCaptionMappingId: caption.study_caption_mapping_id,

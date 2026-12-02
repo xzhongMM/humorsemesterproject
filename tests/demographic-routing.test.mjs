@@ -59,6 +59,7 @@ function createCaptionScenario(count = 1205) {
     study_caption_mappings: mappings,
     caption_votes: [{ profile_id: profileId, caption_id: captionId(1), is_from_study: true, vote_value: 1 }],
     caption_saves: [{ profile_id: profileId, caption_id: captionId(2) }],
+    study_caption_decisions: [{ profile_id: profileId, study_caption_mapping_id: 3, decision: "passed" }],
   };
   const valueAt = (row, key) => key.split(".").reduce((value, part) => value?.[part], row);
   const client = {
@@ -165,6 +166,8 @@ test("the full study is shuffled before batching, with every caption delivered o
   assert.equal(new Set(allCaptions.map((caption) => caption.id)).size, 1205);
   assert.equal(allCaptions.find((caption) => caption.id === captionId(1)).is_liked, true);
   assert.equal(allCaptions.find((caption) => caption.id === captionId(2)).is_saved, true);
+  assert.equal(allCaptions.find((caption) => caption.id === captionId(3)).decision, "passed");
+  assert.equal(allCaptions.find((caption) => caption.id === captionId(3)).is_liked, false);
 
   t.mock.method(Math, "random", () => 0.25);
   const reopened = await scenario.initial();
@@ -734,6 +737,8 @@ test("study instructions are only offered before a participant starts their firs
 });
 
 test("study start page hides the full instructions for returning participants", () => {
+  const MockSwipeVoteCard = ({ captionId }) =>
+    require("react").createElement("div", { "data-caption-id": captionId });
   const flow = loadModule("src/components/CaptionVoteFlow.tsx", {
     "@/app/study/actions": { endStudy() {}, saveStudyProgress() {}, startStudy() {} },
     "@/components/CompletedStudy": { CompletedStudy: NullComponent },
@@ -745,12 +750,12 @@ test("study start page hides the full instructions for returning participants", 
       saveCaptionVote() {},
     },
     "@/lib/caption-votes": { HEART_VOTE_VALUE: "funny" },
-    "./SwipeVoteCard": { SwipeVoteCard: NullComponent },
+    "./SwipeVoteCard": { SwipeVoteCard: MockSwipeVoteCard },
   }).CaptionVoteFlow;
   const props = {
     captionOrder: [captionId(1)],
     captions: [{
-      id: captionId(1), isLiked: false, isSaved: false, content: "Caption",
+      id: captionId(1), isLiked: false, isSaved: false, decision: null, content: "Caption",
       imageSrc: null, studyCaptionMappingId: 1,
     }],
     initialStartOffset: 0,
@@ -768,6 +773,19 @@ test("study start page hides the full instructions for returning participants", 
   const returnVisit = render(true);
   assert.match(returnVisit, /Ready to begin\?/);
   assert.doesNotMatch(returnVisit, /Welcome To|Pass is on the left/);
+  const resumedStudy = renderToStaticMarkup(require("react").createElement(flow, {
+    ...props,
+    hasSeenStudyInstructions: true,
+    initialParticipation: {
+      profile_id: profileId,
+      study_id: 1,
+      started_at: "2026-10-01T12:00:00Z",
+      ended_at: null,
+    },
+  }));
+  assert.match(resumedStudy, /data-caption-id=/);
+  assert.match(resumedStudy, /Pass this caption/);
+  assert.doesNotMatch(resumedStudy, /Continue Study|Your study is ready to continue/);
 });
 
 test("completed studies still show stats after expiration; unfinished studies stay expired", async () => {
@@ -786,11 +804,26 @@ test("completed studies still show stats after expiration; unfinished studies st
 test("stats validation rejects incomplete or invalid data and keeps real zero values", () => {
   for (const invalid of [null, {}, [], { ...completionStats, likedCount: 4 },
     { ...completionStats, viewedCount: -1 }, { ...completionStats, medianVoteTimeMs: Infinity },
-    { ...completionStats, medianNavigationTimeMs: 1.5 }]) {
+    { ...completionStats, medianNavigationTimeMs: 1.5 },
+    { ...completionStats, likedCaptions: [{ captionId: "x", decision: "passed", content: null, imageSrc: null, mappingId: 1 }], passedCaptions: [], skippedCaptions: [] },
+  ]) {
     assert.equal(statsModule.parseStudyStats(invalid), null);
   }
   const zero = { likedCount: 0, viewedCount: 0, medianVoteTimeMs: null, medianNavigationTimeMs: 0 };
   assert.deepEqual(statsModule.parseStudyStats(zero), zero);
+  const withDetails = {
+    ...zero,
+    likedCaptions: [],
+    passedCaptions: [{
+      captionId: captionId(1),
+      content: "A passed caption",
+      decision: "passed",
+      imageSrc: null,
+      mappingId: 1,
+    }],
+    skippedCaptions: [],
+  };
+  assert.deepEqual(statsModule.parseStudyStats(withDetails), withDetails);
 });
 
 test("progress lookup failures are visible and do not open an untracked study", async (t) => {
@@ -810,6 +843,7 @@ test("study participation actions authenticate, validate, propagate failures, an
   let fail = false;
   const calls = [];
   const revalidated = [];
+  const completedCaptionId = captionId(1);
   const captionOrder = [captionId(1), captionId(2)];
   const participation = {
     profile_id: profileId,
@@ -820,11 +854,44 @@ test("study participation actions authenticate, validate, propagate failures, an
     current_caption_index: 0,
     current_caption_id: captionOrder[0],
   };
+  const queryTables = {
+    study_caption_mappings: [{
+      id: 1,
+      caption_id: completedCaptionId,
+      study_id: 1,
+      captions: { id: completedCaptionId, content: "A completed caption", images: null },
+    }],
+    study_caption_decisions: [],
+    caption_votes: [{
+      profile_id: profileId,
+      caption_id: completedCaptionId,
+      is_from_study: true,
+      vote_value: 1,
+    }],
+  };
   const actions = loadModule("src/app/study/actions.ts", {
     "@/lib/study-stats": statsModule,
+    "@/lib/caption-images": { resolveCaptionImageUrl: (url) => url ?? null },
     "next/cache": { revalidatePath: (path) => revalidated.push(path) },
     "@/lib/supabase/server": { createClient: async () => ({
       auth: { getUser: async () => ({ data: { user: signedIn ? { id: profileId } : null } }) },
+      from(table) {
+        const filters = [];
+        let rows = queryTables[table];
+        const query = {
+          select() { return query; },
+          eq(key, value) { filters.push((row) => row[key] === value); return query; },
+          gt(key, value) { filters.push((row) => row[key] > value); return query; },
+          in(key, values) { filters.push((row) => values.includes(row[key])); return query; },
+          order() { return query; },
+          range(from, to) { rows = rows.slice(from, to + 1); return query; },
+          then(resolve, reject) {
+            return Promise.resolve({ data: rows.filter((row) => filters.every((filter) => filter(row))), error: null })
+              .then(resolve, reject);
+          },
+        };
+        return query;
+      },
       rpc: (name, args) => {
         calls.push({ name, args });
         return { single: async () => fail ? { data: null, error: { message: "offline" } } : { data: participation, error: null } };
@@ -852,11 +919,23 @@ test("study participation actions authenticate, validate, propagate failures, an
   assert.deepEqual(await actions.startStudy(1, captionOrder), { success: true, participation });
   assert.deepEqual(await actions.saveStudyProgress(1, 1), { success: true });
   assert.deepEqual(await actions.endStudy(1, completionStats), { success: true, participation });
+  const completionStatsWithDetails = {
+    ...completionStats,
+    likedCaptions: [{
+      captionId: completedCaptionId,
+      content: "A completed caption",
+      decision: "liked",
+      imageSrc: null,
+      mappingId: 1,
+    }],
+    passedCaptions: [],
+    skippedCaptions: [],
+  };
   assert.deepEqual(calls.slice(1), [
     { name: "save_study_progress", args: { p_caption_index: 1, p_study_id: 1 } },
     { name: "start_study_with_order", args: { p_caption_order: captionOrder, p_study_id: 1 } },
     { name: "save_study_progress", args: { p_caption_index: 1, p_study_id: 1 } },
-    { name: "end_study", args: { p_study_id: 1, p_completion_stats: completionStats } },
+    { name: "end_study", args: { p_study_id: 1, p_completion_stats: completionStatsWithDetails } },
   ]);
   assert.deepEqual(revalidated, ["/", "/"]);
 });

@@ -6,6 +6,7 @@ import {
   STUDY_VOTE_VALUES,
   VOTE_INPUT_METHODS,
   mapStudyVoteToCaptionVote,
+  type StudyCaptionDecision,
   type StudyVoteValue,
   type VoteInputMethod,
 } from "@/lib/caption-votes";
@@ -48,6 +49,7 @@ export type LoadMoreCaptionsResult =
         imageSrc: string | null;
         isLiked: boolean;
         isSaved: boolean;
+        decision: StudyCaptionDecision | null;
         studyCaptionMappingId: number | null;
       }>;
     }
@@ -116,9 +118,83 @@ export async function loadMoreCaptionVoteCaptions({
       imageSrc: resolveStudyCaptionImageUrl(caption),
       isLiked: caption.is_liked,
       isSaved: caption.is_saved,
+      decision: caption.decision,
       studyCaptionMappingId: caption.study_caption_mapping_id,
     })),
   };
+}
+
+export async function saveCaptionDecision({
+  decision,
+  studyCaptionMappingId,
+  studyId,
+}: {
+  decision: StudyCaptionDecision;
+  studyCaptionMappingId: number;
+  studyId: number;
+}): Promise<SaveVoteResult> {
+  if (
+    !Number.isSafeInteger(studyId) ||
+    studyId <= 0 ||
+    !Number.isSafeInteger(studyCaptionMappingId) ||
+    studyCaptionMappingId <= 0 ||
+    !["liked", "passed", "skipped"].includes(decision)
+  ) {
+    return { success: false, error: "Invalid caption decision" };
+  }
+
+  const supabase = await createClient({ allowCookieWrite: true });
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+
+  if (!user) {
+    return { success: false, error: "Not signed in" };
+  }
+
+  const { data: mapping, error: mappingError } = await supabase
+    .from("study_caption_mappings")
+    .select("id")
+    .eq("id", studyCaptionMappingId)
+    .eq("study_id", studyId)
+    .maybeSingle();
+
+  if (mappingError || !mapping) {
+    console.error("[saveCaptionDecision] validate caption mapping failed", mappingError);
+    return { success: false, error: "Could not save this caption choice. Please try again." };
+  }
+
+  const { data: participation, error: participationError } = await supabase
+    .from("study_participations")
+    .select("started_at, ended_at")
+    .eq("profile_id", user.id)
+    .eq("study_id", studyId)
+    .maybeSingle();
+
+  if (participationError || !participation?.started_at || participation.ended_at) {
+    if (participationError) {
+      console.error("[saveCaptionDecision] validate study participation failed", participationError);
+    }
+    return { success: false, error: "This study is no longer accepting caption choices." };
+  }
+
+  const { error } = await supabase
+    .from("study_caption_decisions")
+    .upsert(
+      {
+        decision,
+        profile_id: user.id,
+        study_caption_mapping_id: studyCaptionMappingId,
+      },
+      { onConflict: "profile_id,study_caption_mapping_id" }
+    );
+
+  if (error) {
+    console.error("[saveCaptionDecision] save caption decision failed", error);
+    return { success: false, error: "Could not save this caption choice. Please try again." };
+  }
+
+  return { success: true };
 }
 
 export async function saveCaptionSave({

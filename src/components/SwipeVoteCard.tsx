@@ -67,6 +67,7 @@ export function SwipeVoteCard({
   actionRow,
   captionId,
   content,
+  decisionLabel,
   imageSrc,
   onDoubleTapHeart,
   onSwipeLike,
@@ -78,6 +79,7 @@ export function SwipeVoteCard({
   actionRow?: ReactNode;
   captionId: string;
   content: string | null;
+  decisionLabel?: string | null;
   imageSrc: string | null;
   onDoubleTapHeart?: () => void;
   onSwipeLike?: () => void;
@@ -99,6 +101,16 @@ export function SwipeVoteCard({
   const swipeStartRef = useRef<{ pointerId: number; x: number; y: number } | null>(null);
   const [swipeOffsetX, setSwipeOffsetX] = useState(0);
   const [isSwipeDragging, setIsSwipeDragging] = useState(false);
+  const [isSwipeAnimating, setIsSwipeAnimating] = useState(false);
+  const swipeTransitionTimeoutRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (swipeTransitionTimeoutRef.current !== null) {
+        window.clearTimeout(swipeTransitionTimeoutRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     const updateHeight = () => {
@@ -407,7 +419,8 @@ export function SwipeVoteCard({
       if (
         !event.isPrimary ||
         event.pointerType === "mouse" && event.button !== 0 ||
-        isHeartVoteControlTarget(event.target)
+          isHeartVoteControlTarget(event.target) ||
+          isSwipeAnimating
       ) {
         return;
       }
@@ -419,7 +432,7 @@ export function SwipeVoteCard({
       };
       setSwipeOffsetX(0);
     },
-    []
+    [isSwipeAnimating]
   );
 
   const handleSwipePointerMove = useCallback(
@@ -452,12 +465,16 @@ export function SwipeVoteCard({
       swipeStartRef.current = null;
       setIsSwipeDragging(false);
 
-      if (Math.abs(deltaX) >= 72) {
-        if (deltaX > 0) {
-          onSwipeLike?.();
-        } else {
-          onSwipePass?.();
-        }
+      if (Math.abs(deltaX) >= 72 && Math.abs(deltaX) > Math.abs(event.clientY - start.y) * 1.1) {
+        setIsSwipeAnimating(true);
+        setSwipeOffsetX(Math.sign(deltaX) * Math.max(window.innerWidth, 720));
+        swipeTransitionTimeoutRef.current = window.setTimeout(() => {
+          swipeTransitionTimeoutRef.current = null;
+          setIsSwipeAnimating(false);
+          if (deltaX > 0) onSwipeLike?.();
+          else onSwipePass?.();
+        }, 190);
+        return;
       }
 
       setSwipeOffsetX(0);
@@ -473,6 +490,11 @@ export function SwipeVoteCard({
 
       swipeStartRef.current = null;
       setIsSwipeDragging(false);
+      setIsSwipeAnimating(false);
+      if (swipeTransitionTimeoutRef.current !== null) {
+        window.clearTimeout(swipeTransitionTimeoutRef.current);
+        swipeTransitionTimeoutRef.current = null;
+      }
       setSwipeOffsetX(0);
     },
     []
@@ -496,12 +518,21 @@ export function SwipeVoteCard({
         <div
           id="caption-card-active"
           className={`relative flex w-full flex-col items-center justify-center gap-3 sm:gap-4 lg:gap-5 ${
-            isSwipeDragging ? "" : "transition-transform duration-300 ease-out"
+            isSwipeDragging
+              ? ""
+              : isSwipeAnimating
+                ? "transition-transform duration-[190ms] ease-in"
+                : "transition-transform duration-300 ease-out"
           }`}
           style={{
             transform: `translateX(${swipeOffsetX}px) rotate(${swipeOffsetX / 28}deg)`,
           }}
         >
+          {decisionLabel ? (
+            <p className="rounded-full border border-[var(--panel-border)] bg-[var(--surface-muted)] px-3 py-1 text-[10px] font-bold uppercase tracking-[0.16em] text-[var(--soft)] sm:text-xs">
+              {decisionLabel}
+            </p>
+          ) : null}
           <div
             id="caption-card-caption"
             className={`w-full cursor-pointer select-none text-center transition-opacity duration-300 ${

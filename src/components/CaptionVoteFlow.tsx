@@ -24,11 +24,13 @@ import { STUDY_CAPTION_BATCH_SIZE } from "@/lib/study-caption-order";
 import {
   loadMoreCaptionVoteCaptions,
   removeCaptionVote,
+  saveCaptionDecision,
   saveCaptionNavigationEvent,
   saveCaptionVote,
 } from "@/app/actions";
 import {
   HEART_VOTE_VALUE,
+  type StudyCaptionDecision,
   type VoteInputMethod,
 } from "@/lib/caption-votes";
 
@@ -38,13 +40,14 @@ export type CaptionForVote = {
   id: string;
   isLiked: boolean;
   isSaved: boolean;
+  decision: StudyCaptionDecision | null;
   content: string | null;
   imageSrc: string | null;
   studyCaptionMappingId: number | null;
 };
 
 const VOTE_SESSION_STORAGE_KEY = "captionVoteSessionId";
-const LIKE_ADVANCE_COOLDOWN_MS = 400;
+const SELECTION_ADVANCE_COOLDOWN_MS = 400;
 const BASE_SCREEN_BOTTOM_PADDING_PX = 24;
 const STANDALONE_PROGRESS_GUTTER_PX = 34;
 const TOUCH_NAVIGATION_THRESHOLD_PX = 52;
@@ -328,6 +331,23 @@ function createPersistedVoteStatusLookup(captions: readonly CaptionForVote[]) {
   }, {});
 }
 
+function createPersistedDecisionLookup(captions: readonly CaptionForVote[]) {
+  return captions.reduce<Record<string, StudyCaptionDecision>>((lookup, caption) => {
+    const voteKey = getCaptionVoteKey(caption);
+    const decision = caption.decision ?? (caption.isLiked ? "liked" : null);
+    if (voteKey && decision) lookup[voteKey] = decision;
+    return lookup;
+  }, {});
+}
+
+function getDecisionLabel(decision: StudyCaptionDecision) {
+  return decision === "liked"
+    ? "liked"
+    : decision === "passed"
+      ? "passed"
+      : "skipped";
+}
+
 function shouldIgnoreKeyboardNavigationTarget(target: EventTarget | null) {
   if (!(target instanceof HTMLElement)) {
     return false;
@@ -402,7 +422,7 @@ export function CaptionVoteFlow({
   onPendingChange?: (count: number) => void;
 }) {
   const [isStartPageVisible, setIsStartPageVisible] = useState(
-    captions.length > 0
+    captions.length > 0 && !initialParticipation?.started_at
   );
   const [showStudyInstructions, setShowStudyInstructions] = useState(
     !hasSeenStudyInstructions
@@ -418,7 +438,7 @@ export function CaptionVoteFlow({
   const [participationPending, setParticipationPending] = useState(false);
   const participationPendingRef = useRef(false);
   const progressSaveChainRef = useRef<Promise<void>>(Promise.resolve());
-  const lastLikeAdvanceAtMsRef = useRef(0);
+  const lastSelectionAdvanceAtMsRef = useRef(0);
   const [error, setError] = useState<string | null>(null);
   const [captionFlipDirection, setCaptionFlipDirection] =
     useState<CaptionFlipDirection>("forward");
@@ -434,6 +454,10 @@ export function CaptionVoteFlow({
   const [voteStatuses, setVoteStatuses] = useState<Record<string, VoteStatus>>(
     () => createPersistedVoteStatusLookup(captions)
   );
+  const [captionDecisions, setCaptionDecisions] = useState<
+    Record<string, StudyCaptionDecision>
+  >(() => createPersistedDecisionLookup(captions));
+  const [decisionConfirmation, setDecisionConfirmation] = useState<string | null>(null);
   const activeVoteTimeMs = useRef(0);
   const activeVoteStartedAtMs = useRef<number | null>(
     isCaptionTimerActive() ? getNowMs() : null
@@ -461,6 +485,7 @@ export function CaptionVoteFlow({
     lastEventTimeMs: 0,
   });
   const heartBurstTimeoutIdRef = useRef<number | null>(null);
+  const decisionConfirmationTimeoutIdRef = useRef<number | null>(null);
   const requestedCaptionOffsetsRef = useRef<Set<number>>(new Set());
   const wheelNavigationOverlayTimeoutIdRef = useRef<number | null>(null);
   const wheelNavigationOverlayVisibleRef = useRef(false);
@@ -490,6 +515,8 @@ export function CaptionVoteFlow({
   useEffect(() => {
     setQueue(captions);
     setVoteStatuses(createPersistedVoteStatusLookup(captions));
+    setCaptionDecisions(createPersistedDecisionLookup(captions));
+    setDecisionConfirmation(null);
     setIsCompletionPageVisible(false);
     setCurrentIndex(0);
     currentIndexRef.current = 0;
@@ -506,6 +533,9 @@ export function CaptionVoteFlow({
 
       if (heartBurstTimeoutIdRef.current !== null) {
         window.clearTimeout(heartBurstTimeoutIdRef.current);
+      }
+      if (decisionConfirmationTimeoutIdRef.current !== null) {
+        window.clearTimeout(decisionConfirmationTimeoutIdRef.current);
       }
     };
   }, []);
@@ -529,6 +559,9 @@ export function CaptionVoteFlow({
   const current = queue[currentIndex];
   const currentVoteKey = getCaptionVoteKey(current);
   const currentVoteStatus = currentVoteKey ? voteStatuses[currentVoteKey] : null;
+  const currentDecision = currentVoteKey
+    ? captionDecisions[currentVoteKey] ?? (current?.isLiked ? "liked" : null)
+    : null;
   const isCurrentVoteSaving = currentVoteStatus === "saving";
   const isCurrentVoteRemoving = currentVoteStatus === "removing";
   const hasCurrentSavedVote =
@@ -738,6 +771,77 @@ export function CaptionVoteFlow({
     []
   );
 
+  const recordCaptionDecision = useCallback(
+    (
+      caption: CaptionForVote,
+      decision: StudyCaptionDecision,
+      confirm = false
+    ) => {
+      const voteKey = getCaptionVoteKey(caption);
+      if (!voteKey) return;
+
+      const previousDecision =
+        captionDecisions[voteKey] ?? (caption.isLiked ? "liked" : null);
+      if (previousDecision === decision) return;
+
+      setCaptionDecisions((previous) => ({
+        ...previous,
+        [voteKey]: decision,
+      }));
+
+      if (decision !== "liked") {
+        setVoteStatus(voteKey, null);
+        setSessionStudyStats((previousStats) => {
+          const nextLikedCaptionTimeMsByKey = {
+            ...previousStats.likedCaptionTimeMsByKey,
+          };
+          delete nextLikedCaptionTimeMsByKey[voteKey];
+          return {
+            ...previousStats,
+            likedCaptionTimeMsByKey: nextLikedCaptionTimeMsByKey,
+          };
+        });
+      }
+
+      if (confirm) {
+        const message = previousDecision
+          ? `Choice changed from ${getDecisionLabel(previousDecision)} to ${getDecisionLabel(decision)}.`
+          : `Caption marked as ${getDecisionLabel(decision)}.`;
+        setDecisionConfirmation(message);
+        if (decisionConfirmationTimeoutIdRef.current !== null) {
+          window.clearTimeout(decisionConfirmationTimeoutIdRef.current);
+        }
+        decisionConfirmationTimeoutIdRef.current = window.setTimeout(() => {
+          decisionConfirmationTimeoutIdRef.current = null;
+          setDecisionConfirmation(null);
+        }, 2400);
+      }
+
+      if (!studyId || !caption.studyCaptionMappingId) return;
+
+      setPendingCount((count) => count + 1);
+      void saveCaptionDecision({
+        decision,
+        studyCaptionMappingId: caption.studyCaptionMappingId,
+        studyId,
+      })
+        .then((result) => {
+          if (!result.success) {
+            console.error("[CaptionVoteFlow] save caption decision failed", result.error);
+            setError(result.error);
+          }
+        })
+        .catch((err) => {
+          console.error("[CaptionVoteFlow] save caption decision failed", err);
+          setError("We couldn't save your caption choice. Please try again.");
+        })
+        .finally(() => {
+          setPendingCount((count) => Math.max(0, count - 1));
+        });
+    },
+    [captionDecisions, setVoteStatus, studyId]
+  );
+
   const triggerHeartBurst = useCallback((voteKey: string | null) => {
     if (!voteKey) {
       return;
@@ -813,6 +917,10 @@ export function CaptionVoteFlow({
 
         return nextVoteStatuses;
       });
+      setCaptionDecisions((previousDecisions) => ({
+        ...previousDecisions,
+        ...createPersistedDecisionLookup(appendedCaptions),
+      }));
     }
   }, []);
 
@@ -946,6 +1054,10 @@ export function CaptionVoteFlow({
           });
           return nextVoteStatuses;
         });
+        setCaptionDecisions((previousDecisions) => ({
+          ...previousDecisions,
+          ...createPersistedDecisionLookup(incomingCaptions),
+        }));
 
         const actualStartOffset = endOffset - incomingCaptions.length;
         const previousCaptionIndex = incomingCaptions.length - 1;
@@ -1090,7 +1202,7 @@ export function CaptionVoteFlow({
   }, [isShowingCompletionPage, participation?.ended_at, pendingCount, sessionStudyStats, studyId]);
 
   const navigateToRelativeCaption = useCallback(
-    (offset: -1 | 1, inputMethod: VoteInputMethod) => {
+    (offset: -1 | 1, inputMethod: VoteInputMethod, markForwardAsSkipped = true) => {
       if (
         participationPendingRef.current ||
         isLoadingMoreCaptions ||
@@ -1123,6 +1235,10 @@ export function CaptionVoteFlow({
           return true;
         }
 
+        if (participation?.started_at) {
+          return false;
+        }
+
         setCaptionFlipDirection("backward");
         setIsStartPageVisible(true);
         return true;
@@ -1143,6 +1259,9 @@ export function CaptionVoteFlow({
           }
 
           if (nextCaptionOffset === null) {
+            if (markForwardAsSkipped && current && !currentDecision) {
+              recordCaptionDecision(current, "skipped");
+            }
             saveForwardNavigationTelemetry(inputMethod);
             pauseVoteTimer();
             pauseNavigationTimer();
@@ -1153,6 +1272,9 @@ export function CaptionVoteFlow({
           return false;
         }
 
+        if (markForwardAsSkipped && current && !currentDecision) {
+          recordCaptionDecision(current, "skipped");
+        }
         saveForwardNavigationTelemetry(inputMethod);
       }
 
@@ -1173,11 +1295,14 @@ export function CaptionVoteFlow({
       loadPreviousCaptions,
       moveToCaptionIndex,
       nextCaptionOffset,
+      currentDecision,
+      participation?.started_at,
       participation?.ended_at,
       pauseNavigationTimer,
       pauseVoteTimer,
       queue.length,
       queueStartOffset,
+      recordCaptionDecision,
       saveForwardNavigationTelemetry,
       saveProgressAtIndex,
     ]
@@ -1367,22 +1492,25 @@ export function CaptionVoteFlow({
 
       if (event.key === "ArrowRight") {
         event.preventDefault();
-        const heartButton = document.querySelector<HTMLButtonElement>(
-          "[data-heart-vote-control]:not(:disabled)"
+        const likeButton = document.querySelector<HTMLButtonElement>(
+          "[data-side-vote-control='like']:not(:disabled)"
         );
-        heartButton?.click();
+        likeButton?.click();
         return;
       }
 
       if (event.key === "ArrowLeft") {
         event.preventDefault();
-        navigateToRelativeCaption(1, "keyboard");
+        const passButton = document.querySelector<HTMLButtonElement>(
+          "[data-side-vote-control='pass']:not(:disabled)"
+        );
+        passButton?.click();
       }
     },
     [navigateToRelativeCaption]
   );
 
-  const handleHeartVote = useCallback(() => {
+  const handleHeartVote = useCallback((inputMethod: VoteInputMethod = "button") => {
     if (participationPendingRef.current || !current || !currentVoteKey) {
       return;
     }
@@ -1390,6 +1518,7 @@ export function CaptionVoteFlow({
     if (currentVoteStatus === "saved") {
       const voteTarget = current;
 
+      recordCaptionDecision(voteTarget, "skipped", true);
       setPendingCount((count) => count + 1);
       setError(null);
       setVoteStatus(currentVoteKey, "removing");
@@ -1443,7 +1572,8 @@ export function CaptionVoteFlow({
     setPendingCount((count) => count + 1);
     setError(null);
 
-    const eventDetails = createVoteEventDetails("button");
+    recordCaptionDecision(voteTarget, "liked", true);
+    const eventDetails = createVoteEventDetails(inputMethod);
 
     pauseVoteTimer();
     setVoteStatus(currentVoteKey, "saving");
@@ -1494,15 +1624,15 @@ export function CaptionVoteFlow({
     currentVoteKey,
     currentVoteStatus,
     pauseVoteTimer,
+    recordCaptionDecision,
     resetVoteTimer,
     resumeVoteTimer,
     setVoteStatus,
     triggerHeartBurst,
   ]);
 
-  // Like saves in the background and immediately advances to the next caption.
-  // A short cooldown (about one flip animation) keeps a rapid double click or
-  // repeated key press from also liking the caption that just slid in.
+  // A short cooldown prevents repeated input from selecting the caption that
+  // has just moved into view.
   const likeAndAdvance = useCallback(
     (inputMethod: VoteInputMethod) => {
       if (participationPendingRef.current || !current || !currentVoteKey) {
@@ -1510,18 +1640,27 @@ export function CaptionVoteFlow({
       }
 
       const nowMs = Date.now();
-      if (nowMs - lastLikeAdvanceAtMsRef.current < LIKE_ADVANCE_COOLDOWN_MS) {
+      if (nowMs - lastSelectionAdvanceAtMsRef.current < SELECTION_ADVANCE_COOLDOWN_MS) {
         return;
       }
-      lastLikeAdvanceAtMsRef.current = nowMs;
+      lastSelectionAdvanceAtMsRef.current = nowMs;
 
-      if (!currentVoteStatus) {
-        handleHeartVote();
+      if (!currentVoteStatus) handleHeartVote(inputMethod);
+      else if (currentDecision !== "liked") {
+        recordCaptionDecision(current, "liked", true);
       }
 
-      navigateToRelativeCaption(1, inputMethod);
+      navigateToRelativeCaption(1, inputMethod, false);
     },
-    [current, currentVoteKey, currentVoteStatus, handleHeartVote, navigateToRelativeCaption]
+    [
+      current,
+      currentDecision,
+      currentVoteKey,
+      currentVoteStatus,
+      handleHeartVote,
+      navigateToRelativeCaption,
+      recordCaptionDecision,
+    ]
   );
 
   const handleSwipeLike = useCallback(() => {
@@ -1531,6 +1670,20 @@ export function CaptionVoteFlow({
   const handleLikeVote = useCallback(() => {
     likeAndAdvance("button");
   }, [likeAndAdvance]);
+
+  const handlePassVote = useCallback(
+    (inputMethod: VoteInputMethod) => {
+      if (participationPendingRef.current || !current || !currentVoteKey) return;
+      const nowMs = Date.now();
+      if (nowMs - lastSelectionAdvanceAtMsRef.current < SELECTION_ADVANCE_COOLDOWN_MS) {
+        return;
+      }
+      lastSelectionAdvanceAtMsRef.current = nowMs;
+      recordCaptionDecision(current, "passed", true);
+      navigateToRelativeCaption(1, inputMethod, false);
+    },
+    [current, currentVoteKey, navigateToRelativeCaption, recordCaptionDecision]
+  );
 
   const handleCardDoubleTapHeart = useCallback(() => {
     if (
@@ -1542,7 +1695,7 @@ export function CaptionVoteFlow({
       return;
     }
 
-    handleHeartVote();
+    handleHeartVote("button");
   }, [current, currentVoteKey, currentVoteStatus, handleHeartVote]);
 
   useEffect(() => {
@@ -1715,35 +1868,53 @@ export function CaptionVoteFlow({
       ) : (
         <>
           <div className="flex w-full flex-1 min-h-0 items-stretch gap-1 sm:gap-3">
-          <SwipeDirectionLabel
-            direction="pass"
-            onClick={() => navigateToRelativeCaption(1, "button")}
-          />
-          <div className="caption-flip-stage flex min-w-0 flex-1 items-center">
-            <div
-              key={current.id}
-              className={`caption-flip-card caption-flip-card--${captionFlipDirection} flex h-full w-full items-center`}
-            >
-              <SwipeVoteCard
-                captionId={current.id}
-                content={current.content}
-                imageSrc={current.imageSrc}
-                onDoubleTapHeart={handleCardDoubleTapHeart}
-                onSwipeLike={handleSwipeLike}
-                onSwipePass={() => navigateToRelativeCaption(1, "swipe")}
-                preloadImageUrls={preloadImageUrls}
-                reservedBottomPx={contentBottomPaddingPx}
-                reservedTopPx={reservedTopPx + errorReservePx}
-              />
+            <SwipeDirectionLabel
+              direction="pass"
+              onClick={() => handlePassVote("button")}
+              disabled={isCurrentVoteSaving || isCurrentVoteRemoving}
+              pressed={currentDecision === "passed"}
+            />
+            <div className="caption-flip-stage flex min-w-0 flex-1 items-center">
+              <div
+                key={current.id}
+                className={`caption-flip-card caption-flip-card--${captionFlipDirection} flex h-full w-full items-center`}
+              >
+                <SwipeVoteCard
+                  captionId={current.id}
+                  content={current.content}
+                  decisionLabel={
+                    currentDecision
+                      ? currentDecision === "skipped"
+                        ? "Skipped previously"
+                        : `Previously ${currentDecision}`
+                      : null
+                  }
+                  imageSrc={current.imageSrc}
+                  onDoubleTapHeart={handleCardDoubleTapHeart}
+                  onSwipeLike={handleSwipeLike}
+                  onSwipePass={() => handlePassVote("swipe")}
+                  preloadImageUrls={preloadImageUrls}
+                  reservedBottomPx={contentBottomPaddingPx}
+                  reservedTopPx={reservedTopPx + errorReservePx}
+                />
+              </div>
             </div>
+            <SwipeDirectionLabel
+              direction="like"
+              onClick={handleLikeVote}
+              disabled={isCurrentVoteSaving || isCurrentVoteRemoving}
+              pressed={
+                currentDecision === "liked" ||
+                (!currentDecision && hasCurrentSavedVote)
+              }
+            />
           </div>
-          <SwipeDirectionLabel
-            direction="like"
-            onClick={handleLikeVote}
-            disabled={isCurrentVoteSaving || isCurrentVoteRemoving}
-            pressed={hasCurrentSavedVote}
-          />
-          </div>
+          <p
+            aria-live="polite"
+            className="min-h-5 w-full text-center text-xs font-semibold text-[var(--soft)]"
+          >
+            {decisionConfirmation ?? ""}
+          </p>
         </>
       )}
       {shouldShowCaptionProgress && captionProgressLabel ? (
@@ -1994,16 +2165,26 @@ function SwipeDirectionLabel({
       data-swipe-direction-label={direction}
       data-side-vote-control={direction}
       data-heart-vote-control={isPass ? undefined : ""}
-      aria-label={isPass ? "Pass this caption" : "Like this caption"}
+      aria-label={
+        pressed
+          ? isPass
+            ? "Previously passed; pass this caption again"
+            : "Previously liked; like this caption again"
+          : isPass
+            ? "Pass this caption"
+            : "Like this caption"
+      }
       aria-pressed={pressed}
       disabled={disabled}
       onClick={onClick}
-      className={`flex min-h-16 w-11 shrink-0 select-none flex-col items-center justify-center gap-1 rounded-xl transition hover:scale-105 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-strong)] disabled:cursor-wait disabled:opacity-70 sm:min-h-20 sm:w-16 lg:w-20 ${
+      className={`flex min-h-16 w-11 shrink-0 select-none flex-col items-center justify-center gap-1 rounded-xl border transition hover:scale-105 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-strong)] disabled:cursor-wait disabled:opacity-70 sm:min-h-20 sm:w-16 lg:w-20 ${
         isPass
-          ? "text-rose-400 hover:text-rose-300"
+          ? pressed
+            ? "border-rose-400/50 bg-rose-400/10 text-rose-300 shadow-[0_0_22px_rgba(251,113,133,0.18)]"
+            : "border-transparent text-rose-400 hover:border-rose-400/30 hover:bg-rose-400/5 hover:text-rose-300"
           : pressed
-            ? "text-[var(--heart-active)]"
-            : "text-emerald-400 hover:text-emerald-300"
+            ? "border-[var(--heart-active)]/50 bg-[var(--heart-active)]/10 text-[var(--heart-active)] shadow-[0_0_22px_var(--heart-shadow)]"
+            : "border-transparent text-emerald-400 hover:border-emerald-400/30 hover:bg-emerald-400/5 hover:text-emerald-300"
       }`}
     >
       <svg
@@ -2022,7 +2203,7 @@ function SwipeDirectionLabel({
         )}
       </svg>
       <span className="text-[10px] font-black uppercase tracking-wider sm:text-xs lg:text-sm">
-        {isPass ? "Pass" : "Like"}
+        {pressed ? (isPass ? "Passed" : "Liked") : isPass ? "Pass" : "Like"}
       </span>
     </button>
   );

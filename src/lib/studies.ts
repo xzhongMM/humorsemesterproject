@@ -4,6 +4,7 @@ import {
   restoreStudyCaptionOrder,
   STUDY_CAPTION_BATCH_SIZE,
 } from "@/lib/study-caption-order";
+import type { StudyCaptionDecision } from "@/lib/caption-votes";
 
 const INITIAL_ACTIVE_STUDY_CAPTION_COUNT = 60;
 
@@ -53,6 +54,7 @@ export type StudyRow = {
 };
 
 export type ViewerActiveStudyCaption = ActiveStudyCaption & {
+  decision: StudyCaptionDecision | null;
   is_liked: boolean;
   is_saved: boolean;
 };
@@ -437,9 +439,20 @@ export async function fetchActiveStudyCaptionPage(
   const [
     { likedCaptionIds, error: likedCaptionIdsError },
     { savedCaptionIds, error: savedCaptionIdsError },
+    { data: decisionRows, error: decisionError },
   ] = await Promise.all([
     fetchLikedCaptionIdsForProfile(supabase, profileId, candidateCaptionIds),
     fetchSavedCaptionIdsForProfile(supabase, profileId, candidateCaptionIds),
+    supabase
+      .from("study_caption_decisions")
+      .select("study_caption_mapping_id, decision")
+      .eq("profile_id", profileId)
+      .in(
+        "study_caption_mapping_id",
+        candidateCaptions
+          .map((caption) => caption.study_caption_mapping_id)
+          .filter((id): id is number => typeof id === "number")
+      ),
   ]);
 
   if (likedCaptionIdsError) {
@@ -449,13 +462,28 @@ export async function fetchActiveStudyCaptionPage(
   if (savedCaptionIdsError) {
     return { captions: [], error: savedCaptionIdsError };
   }
+  if (decisionError) {
+    return { captions: [], error: decisionError };
+  }
+
+  const decisionsByMappingId = new Map(
+    (decisionRows ?? []).map((row) => [row.study_caption_mapping_id, row.decision])
+  );
 
   return {
-    captions: candidateCaptions.map((caption) => ({
-      ...caption,
-      is_liked: likedCaptionIds.has(caption.id),
-      is_saved: savedCaptionIds.has(caption.id),
-    })),
+    captions: candidateCaptions.map((caption) => {
+      const savedDecision = caption.study_caption_mapping_id
+        ? decisionsByMappingId.get(caption.study_caption_mapping_id)
+        : null;
+      const decision = savedDecision ?? (likedCaptionIds.has(caption.id) ? "liked" : null);
+
+      return {
+        ...caption,
+        decision,
+        is_liked: decision === "liked",
+        is_saved: savedCaptionIds.has(caption.id),
+      };
+    }),
     error: null,
   };
 }

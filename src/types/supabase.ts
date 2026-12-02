@@ -3808,6 +3808,42 @@ export type Database = {
           },
         ]
       }
+      study_caption_decisions: {
+        Row: {
+          decision: "liked" | "passed" | "skipped"
+          profile_id: string
+          study_caption_mapping_id: number
+          updated_at: string
+        }
+        Insert: {
+          decision: "liked" | "passed" | "skipped"
+          profile_id: string
+          study_caption_mapping_id: number
+          updated_at?: string
+        }
+        Update: {
+          decision?: "liked" | "passed" | "skipped"
+          profile_id?: string
+          study_caption_mapping_id?: number
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "study_caption_decisions_profile_id_fkey"
+            columns: ["profile_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "study_caption_decisions_study_caption_mapping_id_fkey"
+            columns: ["study_caption_mapping_id"]
+            isOneToOne: false
+            referencedRelation: "study_caption_mappings"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       study_caption_navigation_events: {
         Row: {
           caption_id: string
