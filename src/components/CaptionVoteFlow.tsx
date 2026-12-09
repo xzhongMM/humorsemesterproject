@@ -1,6 +1,6 @@
 "use client";
 
-import { HeartIcon as HeartOutlineIcon } from "@heroicons/react/24/outline";
+import { ArrowDownIcon, HeartIcon as HeartOutlineIcon } from "@heroicons/react/24/outline";
 import { HeartIcon as HeartSolidIcon } from "@heroicons/react/24/solid";
 import {
   useCallback,
@@ -53,6 +53,7 @@ const SELECTION_ADVANCE_COOLDOWN_MS = 400;
 const DECISION_CHANGE_TRANSITION_MS = 320;
 const BASE_SCREEN_BOTTOM_PADDING_PX = 24;
 const STANDALONE_PROGRESS_GUTTER_PX = 34;
+const SKIP_CONTROL_GUTTER_PX = 52;
 const TOUCH_NAVIGATION_THRESHOLD_PX = 52;
 const WHEEL_NAVIGATION_THRESHOLD_PX = 32;
 const WHEEL_GESTURE_IDLE_MS = 110;
@@ -345,9 +346,9 @@ function createPersistedDecisionLookup(captions: readonly CaptionForVote[]) {
 
 function getDecisionLabel(decision: StudyCaptionDecision) {
   return decision === "liked"
-    ? "liked"
+    ? "LOL"
     : decision === "passed"
-      ? "passed"
+      ? "Nah"
       : "skipped";
 }
 
@@ -2007,7 +2008,7 @@ export function CaptionVoteFlow({
                     onSwipeLike={handleSwipeLike}
                     onSwipePass={() => handlePassVote("swipe")}
                     preloadImageUrls={preloadImageUrls}
-                    reservedBottomPx={contentBottomPaddingPx}
+                    reservedBottomPx={contentBottomPaddingPx + SKIP_CONTROL_GUTTER_PX}
                     reservedTopPx={reservedTopPx + errorReservePx}
                   />
                 </div>
@@ -2043,6 +2044,22 @@ export function CaptionVoteFlow({
             >
               {decisionConfirmation ?? ""}
             </p>
+            <button
+              type="button"
+              aria-label="Skip this caption"
+              title="Skip this caption"
+              onClick={() => navigateToRelativeCaption(1, "button")}
+              disabled={
+                isCurrentVoteSaving ||
+                isCurrentVoteRemoving ||
+                isLoadingMoreCaptions ||
+                decisionTransitionActiveRef.current
+              }
+              className="relative z-10 inline-flex h-8 shrink-0 translate-y-5 items-center justify-center gap-1 self-center rounded-md px-3 text-xs font-semibold text-[var(--soft)] transition hover:text-[var(--foreground)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-strong)] disabled:cursor-wait disabled:opacity-50"
+            >
+              <ArrowDownIcon aria-hidden className="h-4 w-4" />
+              <span>Skip</span>
+            </button>
           </div>
         </>
       )}
@@ -2086,15 +2103,15 @@ function StudyStartPage({ onStart, pending, hasStarted, showInstructions }: {
                 </span>
               </h1>
               <p className="text-base leading-8 text-[var(--foreground)]/92 sm:text-lg">
-                Like the captions you find funny.
+                Tap LOL when a caption makes you laugh, or Nah if it doesn&apos;t.
               </p>
               <p className="text-base leading-8 text-[var(--foreground)]/92 sm:text-lg">
                 That&apos;s it. That&apos;s all you have to do.
               </p>
               <p className="rounded-xl border border-[var(--panel-border)] bg-[var(--surface-muted)] px-4 py-3 text-sm font-semibold leading-6 text-[var(--foreground)] sm:text-base">
-                Pass is on the left and Like is on the right: tap Pass or Like,
-                swipe left to pass or right to like, or use the left and right
-                arrow keys.
+                Nah is on the left and LOL is on the right. Tap either
+                choice, swipe left or right, or use the arrow keys. Tap Skip or
+                scroll forward to move on without rating a caption.
               </p>
               <p className="text-base leading-8 text-[var(--foreground)]/92 sm:text-lg">
                 Scroll through all the captions, then choose End Study on the
@@ -2383,53 +2400,55 @@ function SwipeDirectionLabel({
   const isPass = direction === "pass";
 
   return (
-    <button
-      ref={buttonRef}
-      type="button"
-      data-swipe-direction-label={direction}
-      data-side-vote-control={direction}
-      data-heart-vote-control={isPass ? undefined : ""}
-      aria-label={
-        pressed
-          ? isPass
-            ? "Previously passed; pass this caption again"
-            : "Previously liked; like this caption again"
-          : isPass
-            ? "Pass this caption"
-            : "Like this caption"
-      }
-      aria-pressed={pressed}
-      disabled={disabled}
-      onClick={onClick}
-      className={`flex h-12 w-12 shrink-0 select-none flex-col items-center justify-center gap-0.5 self-center rounded-full transition hover:scale-105 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-strong)] disabled:cursor-wait disabled:opacity-70 sm:h-14 sm:w-14 lg:h-16 lg:w-16 ${
-        isPass
-          ? pressed
-            ? "bg-rose-400/20 text-rose-300 shadow-[0_0_18px_rgba(251,113,133,0.14)]"
-            : "bg-transparent text-rose-400 hover:bg-rose-400/10 hover:text-rose-300"
-          : pressed
-            ? "bg-emerald-400/20 text-emerald-300 shadow-[0_0_18px_rgba(52,211,153,0.14)]"
-            : "bg-transparent text-emerald-400 hover:bg-emerald-400/10 hover:text-emerald-300"
-      }`}
-    >
-      <svg
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth={2.5}
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        className="h-6 w-6 sm:h-7 sm:w-7 lg:h-8 lg:w-8"
+    <div className="flex w-[4.75rem] shrink-0 flex-col items-center justify-center gap-1 self-center">
+      <button
+        ref={buttonRef}
+        type="button"
+        data-swipe-direction-label={direction}
+        data-side-vote-control={direction}
+        data-heart-vote-control={isPass ? undefined : ""}
+        aria-label={
+          pressed
+            ? isPass
+              ? "Previously selected Nah; select it again"
+              : "Previously selected LOL; select it again"
+            : isPass
+              ? "Select Nah for this caption"
+              : "Select LOL for this caption"
+        }
+        aria-pressed={pressed}
+        disabled={disabled}
+        onClick={onClick}
+        className={`flex h-12 w-12 shrink-0 select-none items-center justify-center rounded-full transition hover:scale-105 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-strong)] disabled:cursor-wait disabled:opacity-70 sm:h-14 sm:w-14 lg:h-16 lg:w-16 ${
+          isPass
+            ? pressed
+              ? "bg-rose-400/20 text-rose-300 shadow-[0_0_18px_rgba(251,113,133,0.14)]"
+              : "bg-transparent text-rose-400 hover:bg-rose-400/10 hover:text-rose-300"
+            : pressed
+              ? "bg-emerald-400/20 text-emerald-300 shadow-[0_0_18px_rgba(52,211,153,0.14)]"
+              : "bg-transparent text-emerald-400 hover:bg-emerald-400/10 hover:text-emerald-300"
+        }`}
       >
-        {isPass ? (
-          <path d="M15 5l-7 7 7 7" />
-        ) : (
-          <path d="M9 5l7 7-7 7" />
-        )}
-      </svg>
-      <span className="text-[9px] font-black uppercase tracking-wider sm:text-[10px]">
-        {isPass ? "Pass" : "Like"}
+        <svg
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth={2.5}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          className="h-6 w-6 sm:h-7 sm:w-7 lg:h-8 lg:w-8"
+        >
+          {isPass ? (
+            <path d="M15 5l-7 7 7 7" />
+          ) : (
+            <path d="M9 5l7 7-7 7" />
+          )}
+        </svg>
+      </button>
+      <span className={`max-w-full whitespace-nowrap text-center text-[9px] font-black uppercase tracking-wider sm:text-[10px] ${isPass ? "text-rose-400" : "text-emerald-400"}`}>
+        {isPass ? "Nah" : "LOL"}
       </span>
-    </button>
+    </div>
   );
 }
 

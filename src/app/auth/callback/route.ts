@@ -1,7 +1,7 @@
 import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 
-import { beginAccountSetup } from "@/lib/account-setup";
+import { beginAccountSetup, populateMissingProfileName } from "@/lib/account-setup";
 import {
   buildDemographicsPath,
   hasPendingDemographicQuestions,
@@ -74,6 +74,7 @@ export async function GET(request: Request) {
     const {
       data: { user },
     } = await supabase.auth.getUser();
+    if (user) await populateMissingProfileName(supabase, user);
     const accountSetup = user
       ? await beginAccountSetup(supabase, user.id)
       : { isFirstLogin: false, error: null };

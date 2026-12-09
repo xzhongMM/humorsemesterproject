@@ -279,7 +279,7 @@ class Redirect extends Error {
 function createScenario({
   answered = [], skipped, user = true, loadError = false,
   studies = [], studyLoadError = false,
-  participations = [], participationLoadError = false,
+  participations = [], participationLoadError = false, profileNames = {}, userMetadata = {},
   notificationPreferences = {}, notificationSkips, profileLoadError = false, exchangeError = false,
 } = {}) {
   const cookieValues = new Map();
@@ -292,7 +292,7 @@ function createScenario({
   const rows = {
     studies,
     study_participations: participations,
-    profiles: [{ id: profileId, first_name: "Test", last_name: "Participant", is_superadmin: false, account_setup_completed: false, notify_new_study_email: false, notify_new_study_sms: false, notify_new_study_phone_call: false, ...notificationPreferences }],
+    profiles: [{ id: profileId, first_name: "Test", last_name: "Participant", is_superadmin: false, account_setup_completed: false, notify_new_study_email: false, notify_new_study_sms: false, notify_new_study_phone_call: false, ...profileNames, ...notificationPreferences }],
     demographic_questions: [{ id: 1, question: "First question" }, { id: 2, question: "Second question" }],
     demographic_answers: [{ id: 1, answer: "First answer" }, { id: 2, answer: "Second answer" }],
     demographic_answer_question_mapping: [
@@ -308,7 +308,7 @@ function createScenario({
   const studyViewProps = [];
   const client = {
     auth: {
-      getUser: async () => ({ data: { user: user ? { id: profileId } : null } }),
+      getUser: async () => ({ data: { user: user ? { id: profileId, user_metadata: userMetadata } : null } }),
       exchangeCodeForSession: async () => ({ error: exchangeError ? { message: "Failed login" } : null }),
     },
     from(table) {
@@ -489,6 +489,23 @@ test("first login clears session skips and asks setup questions once", async () 
 
   const secondLogin = await scenario.callback(new Request("https://example.test/auth/callback?code=test-code"));
   assert.equal(secondLogin.url.pathname, "/");
+});
+
+test("Google profile names fill missing profile fields without replacing saved names", async () => {
+  const metadata = { given_name: "Ada", family_name: "Lovelace" };
+  const blankProfile = createScenario({
+    answered: [1, 2],
+    profileNames: { first_name: null, last_name: null },
+    userMetadata: metadata,
+  });
+  await blankProfile.callback(new Request("https://example.test/auth/callback?code=test-code"));
+  assert.equal(blankProfile.rows.profiles[0].first_name, "Ada");
+  assert.equal(blankProfile.rows.profiles[0].last_name, "Lovelace");
+
+  const savedProfile = createScenario({ answered: [1, 2], userMetadata: metadata });
+  await savedProfile.callback(new Request("https://example.test/auth/callback?code=test-code"));
+  assert.equal(savedProfile.rows.profiles[0].first_name, "Test");
+  assert.equal(savedProfile.rows.profiles[0].last_name, "Participant");
 });
 
 test("login prompts NULL notifications before demographics and preserves a direct study destination", async () => {
@@ -773,10 +790,11 @@ test("study start page hides the full instructions for returning participants", 
   );
   const firstVisit = render(false);
   assert.match(firstVisit, /Welcome To/);
-  assert.match(firstVisit, /Pass is on the left and Like is on the right/);
+  assert.match(firstVisit, /Nah is on the left and LOL is on the right/);
+  assert.match(firstVisit, /Tap Skip or scroll forward/);
   const returnVisit = render(true);
   assert.match(returnVisit, /Ready to begin\?/);
-  assert.doesNotMatch(returnVisit, /Welcome To|Pass is on the left/);
+  assert.doesNotMatch(returnVisit, /Welcome To|Nah is on the left/);
   const resumedStudy = renderToStaticMarkup(require("react").createElement(flow, {
     ...props,
     hasSeenStudyInstructions: true,
@@ -788,7 +806,10 @@ test("study start page hides the full instructions for returning participants", 
     },
   }));
   assert.match(resumedStudy, /data-caption-id=/);
-  assert.match(resumedStudy, /Pass this caption/);
+  assert.match(resumedStudy, /Skip this caption/);
+  assert.match(resumedStudy, /Nah/);
+  assert.match(resumedStudy, /LOL/);
+  assert.match(resumedStudy, /h-12 w-12[^\"]*rounded-full/);
   assert.doesNotMatch(resumedStudy, /Continue Study|Your study is ready to continue/);
   const renderCaptionDecision = (decision) => renderToStaticMarkup(
     require("react").createElement(flow, {
@@ -850,7 +871,7 @@ test("stats validation rejects incomplete or invalid data and keeps real zero va
   assert.deepEqual(statsModule.parseStudyStats(withDetails), withDetails);
 });
 
-test("completion summary counts skipped captions as passes and shows their details under Passed", () => {
+test("completion summary reports LOL, Nah, and skipped captions separately", () => {
   const completedStudy = loadModule("src/components/CompletedStudy.tsx", {
     "@/lib/study-stats": statsModule,
     "next/link": {
@@ -878,11 +899,14 @@ test("completion summary counts skipped captions as passes and shows their detai
   const html = renderToStaticMarkup(require("react").createElement(completedStudy, {
     participation: { completion_stats: stats },
   }));
-  assert.match(html, /Captions passed \(including skipped\)/);
-  assert.match(html, />2</);
-  assert.match(html, /Passed \(including skipped\)/);
+  assert.match(html, /LOL percentage/);
+  assert.match(html, /Nah percentage/);
+  assert.match(html, /Skip \/ unsure percentage/);
+  assert.equal((html.match(/>25%<\/p>/g) ?? []).length, 3);
+  assert.match(html, /Nah/);
+  assert.match(html, /Skipped \/ unsure/);
   assert.match(html, /Skipped/);
-  assert.doesNotMatch(html, /Captions skipped/);
+  assert.doesNotMatch(html, /including skipped/);
 });
 
 test("progress lookup failures are visible and do not open an untracked study", async (t) => {

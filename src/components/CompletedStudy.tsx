@@ -5,9 +5,12 @@ import { parseStudyStats } from "@/lib/study-stats";
 
 export function CompletedStudy({ participation }: { participation: StudyParticipation }) {
   const stats = parseStudyStats(participation.completion_stats);
-  const percentage = stats && stats.viewedCount > 0
-    ? Math.round(stats.likedCount / stats.viewedCount * 1000) / 10
-    : 0;
+  const hasDecisionDetails = Boolean(
+    stats?.likedCaptions && stats.passedCaptions && stats.skippedCaptions
+  );
+  const percentage = (count: number) => stats && stats.viewedCount > 0
+    ? `${Math.round(count / stats.viewedCount * 1000) / 10}%`
+    : "0%";
   return (
     <div className="flex h-full min-h-0 w-full max-w-xl flex-1 self-stretch items-stretch sm:max-w-2xl">
       <div className="glass-panel flex h-full min-h-0 w-full flex-1 flex-col overflow-hidden rounded-[28px] border border-[var(--panel-border)] bg-[var(--vote-panel-surface)] p-5 text-left text-[var(--foreground)] shadow-[var(--vote-panel-shadow)] sm:p-7">
@@ -24,26 +27,32 @@ export function CompletedStudy({ participation }: { participation: StudyParticip
           {stats ? (
             <>
               <div className="mt-6 grid gap-3 sm:grid-cols-2">
-                <StatCard label="Median time before like" value={formatMilliseconds(stats.medianVoteTimeMs)} />
+                <StatCard label="Median time before LOL" value={formatMilliseconds(stats.medianVoteTimeMs)} />
                 <StatCard label="Median time before next caption" value={formatMilliseconds(stats.medianNavigationTimeMs)} />
-                <StatCard label="Upvote percentage" value={`${percentage}%`} />
-                <StatCard label="Captions liked" value={stats.likedCount.toLocaleString("en-US")} />
+                <StatCard label="LOL percentage" value={percentage(stats.likedCount)} />
+                <StatCard
+                  label="Nah percentage"
+                  value={hasDecisionDetails ? percentage(stats.passedCaptions!.length) : "—"}
+                />
+                <StatCard
+                  label="Skip / unsure percentage"
+                  value={hasDecisionDetails ? percentage(stats.skippedCaptions!.length) : "—"}
+                />
+                <StatCard label="LOL captions" value={stats.likedCount.toLocaleString("en-US")} />
                 <StatCard label="Captions viewed" value={stats.viewedCount.toLocaleString("en-US")} />
-                {stats.passedCaptions && stats.skippedCaptions ? (
-                  <StatCard
-                    label="Captions passed (including skipped)"
-                    value={(stats.passedCaptions.length + stats.skippedCaptions.length).toLocaleString("en-US")}
-                  />
+                {hasDecisionDetails ? (
+                  <>
+                    <StatCard label="Nah" value={stats.passedCaptions!.length.toLocaleString("en-US")} />
+                    <StatCard label="Skipped / unsure" value={stats.skippedCaptions!.length.toLocaleString("en-US")} />
+                  </>
                 ) : null}
               </div>
-              {stats.likedCaptions && stats.passedCaptions && stats.skippedCaptions ? (
+              {hasDecisionDetails ? (
                 <div className="mt-6 space-y-3">
                   <h2 className="text-lg font-bold">Your caption choices</h2>
-                  <DecisionDetails title="Liked" captions={stats.likedCaptions} />
-                  <DecisionDetails
-                    title="Passed (including skipped)"
-                    captions={[...stats.passedCaptions, ...stats.skippedCaptions]}
-                  />
+                  <DecisionDetails title="LOL" captions={stats.likedCaptions} />
+                  <DecisionDetails title="Nah" captions={stats.passedCaptions} />
+                  <DecisionDetails title="Skipped / unsure" captions={stats.skippedCaptions} />
                 </div>
               ) : (
                 <p className="mt-6 text-sm text-[var(--muted)]">
