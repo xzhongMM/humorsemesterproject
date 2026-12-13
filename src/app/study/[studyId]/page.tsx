@@ -17,7 +17,6 @@ import {
 import { createClient } from "@/lib/supabase/server";
 import {
   fetchStudyParticipations,
-  hasStartedAnyStudy,
   isStudyCompleted,
 } from "@/lib/study-participation";
 
@@ -88,13 +87,6 @@ export default async function NumericStudyPage({
   if (participationError) {
     console.error("[NumericStudyPage] load participation failed", participationError);
   }
-  const priorStudyResult = participation?.started_at
-    ? { hasStarted: true, error: null }
-    : await hasStartedAnyStudy(supabase, user.id);
-  if (priorStudyResult.error) {
-    console.error("[NumericStudyPage] load prior study participation failed", priorStudyResult.error);
-  }
-
   if (studyResult.status === "expired" && !isStudyCompleted(participation) && !participationError) {
     return <ExpiredStudyPage isPrivate={studyResult.study.is_private === true} />;
   }
@@ -183,7 +175,6 @@ export default async function NumericStudyPage({
           initialTotalCaptionCount={captionOrder.length}
           loadError={!!activeStudyError}
           initialParticipation={participation}
-          hasSeenStudyInstructions={priorStudyResult.hasStarted}
           participationLoadError={!!participationError}
           reservedTopPx={56}
           studyId={studyResult.study.id}

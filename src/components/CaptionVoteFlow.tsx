@@ -408,7 +408,6 @@ export function CaptionVoteFlow({
   initialNextOffset,
   initialTotalCaptionCount,
   initialParticipation,
-  hasSeenStudyInstructions,
   reservedTopPx = 0,
   studyId,
   onPendingChange,
@@ -420,17 +419,10 @@ export function CaptionVoteFlow({
   initialNextOffset: number | null;
   initialTotalCaptionCount: number;
   initialParticipation: StudyParticipation | null;
-  hasSeenStudyInstructions: boolean;
   reservedTopPx?: number;
   studyId?: number | null;
   onPendingChange?: (count: number) => void;
 }) {
-  const [isStartPageVisible, setIsStartPageVisible] = useState(
-    captions.length > 0 && !initialParticipation?.started_at
-  );
-  const [showStudyInstructions, setShowStudyInstructions] = useState(
-    !hasSeenStudyInstructions
-  );
   const [queue, setQueue] = useState(captions);
   const [currentIndex, setCurrentIndex] = useState(0);
   const [queueStartOffset, setQueueStartOffset] = useState(initialStartOffset);
@@ -441,6 +433,7 @@ export function CaptionVoteFlow({
   const [participation, setParticipation] = useState(initialParticipation);
   const [participationPending, setParticipationPending] = useState(false);
   const participationPendingRef = useRef(false);
+  const autoStartRequestedRef = useRef(false);
   const progressSaveChainRef = useRef<Promise<void>>(Promise.resolve());
   const lastSelectionAdvanceAtMsRef = useRef(0);
   const decisionTransitionTimeoutIdRef = useRef<number | null>(null);
@@ -586,7 +579,7 @@ export function CaptionVoteFlow({
     currentVoteStatus === "saving" ||
     currentVoteStatus === "removing";
   const isShowingCompletionPage =
-    !isStartPageVisible && (queue.length === 0 || isCompletionPageVisible);
+    queue.length === 0 || isCompletionPageVisible;
   const totalCaptionCount = Math.max(initialTotalCaptionCount, queue.length);
   const currentCaptionNumber =
     current && totalCaptionCount > 0
@@ -598,7 +591,6 @@ export function CaptionVoteFlow({
       : null;
   const shouldShowCaptionProgress =
     Boolean(captionProgressLabel) &&
-    !isStartPageVisible &&
     !isShowingCompletionPage;
   const contentBottomPaddingPx =
     BASE_SCREEN_BOTTOM_PADDING_PX +
@@ -656,7 +648,6 @@ export function CaptionVoteFlow({
 
   const syncVoteTimer = useCallback(() => {
     if (
-      isStartPageVisible ||
       currentVoteStatus ||
       isShowingCompletionPage ||
       decisionTransitionActiveRef.current
@@ -672,7 +663,6 @@ export function CaptionVoteFlow({
 
     pauseVoteTimer();
   }, [
-    isStartPageVisible,
     isShowingCompletionPage,
     currentVoteStatus,
     pauseVoteTimer,
@@ -725,7 +715,6 @@ export function CaptionVoteFlow({
 
   const syncNavigationTimer = useCallback(() => {
     if (
-      isStartPageVisible ||
       isShowingCompletionPage ||
       decisionTransitionActiveRef.current
     ) {
@@ -740,7 +729,6 @@ export function CaptionVoteFlow({
 
     pauseNavigationTimer();
   }, [
-    isStartPageVisible,
     isShowingCompletionPage,
     pauseNavigationTimer,
     resumeNavigationTimer,
@@ -1189,9 +1177,7 @@ export function CaptionVoteFlow({
         return;
       }
       setParticipation(result.participation);
-      setShowStudyInstructions(false);
       setCaptionFlipDirection("forward");
-      setIsStartPageVisible(false);
       setIsCompletionPageVisible(Boolean(result.participation.ended_at));
     } catch {
       setError("We couldn't start this study. Please try again.");
@@ -1200,6 +1186,20 @@ export function CaptionVoteFlow({
       setParticipationPending(false);
     }
   }, [captionOrder, studyId]);
+
+  useEffect(() => {
+    if (
+      autoStartRequestedRef.current ||
+      !captions.length ||
+      participation?.started_at ||
+      participation?.ended_at
+    ) {
+      return;
+    }
+
+    autoStartRequestedRef.current = true;
+    void handleStartStudy();
+  }, [captions.length, handleStartStudy, participation?.ended_at, participation?.started_at]);
 
   const handleEndStudy = useCallback(async () => {
     if (
@@ -1235,15 +1235,6 @@ export function CaptionVoteFlow({
         isLoadingMoreCaptions ||
         participation?.ended_at
       ) return false;
-      if (isStartPageVisible) {
-        if (offset === 1 && current) {
-          void handleStartStudy();
-          return true;
-        }
-
-        return false;
-      }
-
       if (isShowingCompletionPage) {
         if (offset === -1 && current) {
           setCaptionFlipDirection("backward");
@@ -1266,9 +1257,7 @@ export function CaptionVoteFlow({
           return false;
         }
 
-        setCaptionFlipDirection("backward");
-        setIsStartPageVisible(true);
-        return true;
+        return false;
       }
 
       if (offset === 1) {
@@ -1317,7 +1306,6 @@ export function CaptionVoteFlow({
       handleStartStudy,
       isLoadingMoreCaptions,
       isShowingCompletionPage,
-      isStartPageVisible,
       loadMoreCaptions,
       loadPreviousCaptions,
       moveToCaptionIndex,
@@ -1813,16 +1801,9 @@ export function CaptionVoteFlow({
   }, [current?.id, resetNavigationTimer, resetVoteTimer]);
 
   useEffect(() => {
-    if (isStartPageVisible) {
-      pauseVoteTimer();
-      pauseNavigationTimer();
-      return;
-    }
-
     syncVoteTimer();
     syncNavigationTimer();
   }, [
-    isStartPageVisible,
     pauseNavigationTimer,
     pauseVoteTimer,
     syncNavigationTimer,
@@ -1831,7 +1812,6 @@ export function CaptionVoteFlow({
 
   useEffect(() => {
     if (
-      isStartPageVisible ||
       !currentVoteKey ||
       isShowingCompletionPage
     ) {
@@ -1852,7 +1832,6 @@ export function CaptionVoteFlow({
     );
   }, [
     currentVoteKey,
-    isStartPageVisible,
     isShowingCompletionPage,
   ]);
 
@@ -1961,13 +1940,6 @@ export function CaptionVoteFlow({
       ) : null}
       {participation?.ended_at ? (
         <CompletedStudy participation={participation} />
-      ) : isStartPageVisible ? (
-        <StudyStartPage
-          onStart={handleStartStudy}
-          pending={participationPending}
-          hasStarted={Boolean(participation?.started_at)}
-          showInstructions={showStudyInstructions}
-        />
       ) : isShowingCompletionPage ? (
         <StudyEndPage
           pendingCount={pendingCount}
@@ -2067,64 +2039,6 @@ export function CaptionVoteFlow({
         <CaptionProgressIndicator label={captionProgressLabel} />
       ) : null}
       {isWheelNavigationOverlayVisible ? <WheelNavigationOverlay /> : null}
-    </div>
-  );
-}
-
-function StudyStartPage({ onStart, pending, hasStarted, showInstructions }: {
-  onStart: () => void;
-  pending: boolean;
-  hasStarted: boolean;
-  showInstructions: boolean;
-}) {
-  return (
-    <div className="flex min-h-0 w-full max-w-xl flex-1 items-center sm:max-w-2xl">
-      <div data-native-scroll-region="true" className="glass-panel relative max-h-full w-full overflow-y-auto overscroll-contain rounded-[28px] border border-[var(--panel-border)] bg-[var(--vote-panel-surface)] p-6 text-left text-[var(--foreground)] shadow-[var(--vote-panel-shadow)] sm:p-8">
-        <div className="pointer-events-none absolute inset-0 overflow-hidden">
-          <div className="absolute -left-20 top-8 h-36 w-36 rounded-full bg-amber-300/14 blur-3xl" />
-          <div className="absolute right-0 bottom-0 h-44 w-44 translate-x-[20%] translate-y-[20%] rounded-full bg-yellow-200/12 blur-3xl" />
-          <div className="absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-[var(--accent)] to-transparent" />
-        </div>
-        <div className="relative flex flex-col gap-4 sm:gap-5">
-          {!showInstructions ? (
-            <p className="text-center text-xs font-semibold uppercase tracking-[0.18em] text-[var(--muted)]">
-              {hasStarted ? "Your study is ready to continue" : "Ready to begin?"}
-            </p>
-          ) : null}
-          {showInstructions ? (
-            <>
-              <h1 className="mb-2 text-center font-black uppercase tracking-[0.05em] text-[var(--foreground)] sm:mb-3">
-                <span className="block text-2xl sm:text-3xl">Welcome To</span>
-                <span className="mt-1 block whitespace-nowrap text-[clamp(1.1rem,6vw,2.5rem)] leading-none tracking-[0.03em] sm:text-4xl sm:tracking-[0.05em]">
-                  The Humor Study
-                  <span className="ml-0.5 inline-block align-super text-xs leading-none sm:ml-1 sm:text-lg">
-                    TM
-                  </span>
-                </span>
-              </h1>
-              <p className="text-base leading-8 text-[var(--foreground)]/92 sm:text-lg">
-                Tap LOL when a caption makes you laugh, or Nah if it doesn&apos;t.
-              </p>
-              <p className="text-base leading-8 text-[var(--foreground)]/92 sm:text-lg">
-                That&apos;s it. That&apos;s all you have to do.
-              </p>
-              <p className="rounded-xl border border-[var(--panel-border)] bg-[var(--surface-muted)] px-4 py-3 text-sm font-semibold leading-6 text-[var(--foreground)] sm:text-base">
-                Nah is on the left and LOL is on the right. Tap either
-                choice, swipe left or right, or use the arrow keys. Tap Skip or
-                scroll forward to move on without rating a caption.
-              </p>
-              <p className="text-base leading-8 text-[var(--foreground)]/92 sm:text-lg">
-                Scroll through all the captions, then choose End Study on the
-                final page to save your completion and see your humor stats.
-              </p>
-            </>
-          ) : null}
-          <button type="button" onClick={onStart} disabled={pending}
-            className="mt-2 rounded-xl bg-[var(--accent)] px-5 py-3 text-base font-semibold text-[var(--accent-contrast)] shadow-md transition hover:-translate-y-0.5 hover:bg-[var(--accent-strong)] hover:shadow-lg active:translate-y-px active:scale-[0.98] disabled:cursor-wait disabled:opacity-60 disabled:hover:translate-y-0 disabled:hover:shadow-md">
-            {pending ? "Starting…" : hasStarted ? "Continue Study" : "Start Study"}
-          </button>
-        </div>
-      </div>
     </div>
   );
 }

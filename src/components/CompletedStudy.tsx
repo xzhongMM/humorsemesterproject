@@ -5,6 +5,9 @@ import { parseStudyStats } from "@/lib/study-stats";
 
 export function CompletedStudy({ participation }: { participation: StudyParticipation }) {
   const stats = parseStudyStats(participation.completion_stats);
+  const likedCaptions = stats?.likedCaptions ?? [];
+  const passedCaptions = stats?.passedCaptions ?? [];
+  const skippedCaptions = stats?.skippedCaptions ?? [];
   const hasDecisionDetails = Boolean(
     stats?.likedCaptions && stats.passedCaptions && stats.skippedCaptions
   );
@@ -31,28 +34,28 @@ export function CompletedStudy({ participation }: { participation: StudyParticip
                 <StatCard label="Median time before next caption" value={formatMilliseconds(stats.medianNavigationTimeMs)} />
                 <StatCard label="LOL percentage" value={percentage(stats.likedCount)} />
                 <StatCard
-                  label="Nah percentage"
-                  value={hasDecisionDetails ? percentage(stats.passedCaptions!.length) : "—"}
-                />
-                <StatCard
-                  label="Skip / unsure percentage"
-                  value={hasDecisionDetails ? percentage(stats.skippedCaptions!.length) : "—"}
+                  label="Nah percentage (including skipped)"
+                  value={hasDecisionDetails
+                    ? percentage(stats.passedCaptions!.length + stats.skippedCaptions!.length)
+                    : "—"}
                 />
                 <StatCard label="LOL captions" value={stats.likedCount.toLocaleString("en-US")} />
                 <StatCard label="Captions viewed" value={stats.viewedCount.toLocaleString("en-US")} />
                 {hasDecisionDetails ? (
-                  <>
-                    <StatCard label="Nah" value={stats.passedCaptions!.length.toLocaleString("en-US")} />
-                    <StatCard label="Skipped / unsure" value={stats.skippedCaptions!.length.toLocaleString("en-US")} />
-                  </>
+                  <StatCard
+                    label="Nah captions (including skipped)"
+                    value={(stats.passedCaptions!.length + stats.skippedCaptions!.length).toLocaleString("en-US")}
+                  />
                 ) : null}
               </div>
               {hasDecisionDetails ? (
                 <div className="mt-6 space-y-3">
                   <h2 className="text-lg font-bold">Your caption choices</h2>
-                  <DecisionDetails title="LOL" captions={stats.likedCaptions} />
-                  <DecisionDetails title="Nah" captions={stats.passedCaptions} />
-                  <DecisionDetails title="Skipped / unsure" captions={stats.skippedCaptions} />
+                  <DecisionDetails title="LOL" captions={likedCaptions} />
+                  <DecisionDetails
+                    title="Nah (including skipped)"
+                    captions={[...passedCaptions, ...skippedCaptions]}
+                  />
                 </div>
               ) : (
                 <p className="mt-6 text-sm text-[var(--muted)]">

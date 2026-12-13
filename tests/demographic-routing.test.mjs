@@ -571,6 +571,41 @@ function studyRow(id, overrides = {}) {
   };
 }
 
+test("banner remains after Skip all and relaunches skipped questions in resume mode", async () => {
+  const scenario = createScenario({
+    answered: [],
+    skipped: skips.encodeDemographicSkips(profileId, ["1", "2"]),
+    studies: [studyRow(1)],
+  });
+  scenario.rows.profiles[0].account_setup_completed = true;
+
+  const html = renderToStaticMarkup(await scenario.home({}));
+  assert.match(html, /Complete your participant survey/);
+  assert.match(html, /Complete survey/);
+  assert.match(html, /resume=1/);
+
+  const resumed = await scenario.survey({
+    searchParams: Promise.resolve({ next: "/", resume: "1" }),
+  });
+  assert.deepEqual(
+    resumed.props.children.props.questions.map((question) => question.id),
+    ["1", "2"]
+  );
+});
+
+test("unfinished demographics show a complete-survey banner above active studies", async () => {
+  const scenario = createScenario({
+    answered: [],
+    studies: [studyRow(1)],
+  });
+  scenario.rows.profiles[0].account_setup_completed = true;
+  const html = renderToStaticMarkup(await scenario.home({}));
+  assert.match(html, /Complete your participant survey/);
+  assert.match(html, /resume=1/);
+  assert.match(html, /Complete survey/);
+  assert.match(html, /Active studies/);
+});
+
 test("home lists public active studies after demographics and links to each study's caption route", async () => {
   const past = new Date(Date.now() - 86_400_000).toISOString();
   const future = new Date(Date.now() + 86_400_000).toISOString();
@@ -699,6 +734,8 @@ test("demographic survey shows accessible question progress", () => {
   }));
   assert.match(html, /Account setup · Participant survey/);
   assert.match(html, /Question 1 of 2/);
+  assert.match(html, /Skip all for now/);
+  assert.match(html, /Skip for now/);
   assert.match(html, /role="progressbar"/);
   assert.match(html, /aria-valuemax="2"/);
 });
@@ -735,10 +772,10 @@ test("reopening a completed study shows saved stats without loading captions or 
   assert.deepEqual(scenario.captionLoads, []);
 });
 
-test("study instructions are only offered before a participant starts their first study", async () => {
+test("study start pages do not receive instruction state", async () => {
   const newParticipant = createScenario({ studies: [studyRow(1)] });
   renderToStaticMarkup(await newParticipant.study({ params: Promise.resolve({ studyId: "1" }) }));
-  assert.equal(newParticipant.studyViewProps[0].hasSeenStudyInstructions, false);
+  assert.equal(newParticipant.studyViewProps[0].hasSeenStudyInstructions, undefined);
 
   const returningParticipant = createScenario({
     studies: [studyRow(1), studyRow(2)],
@@ -750,7 +787,7 @@ test("study instructions are only offered before a participant starts their firs
     }],
   });
   renderToStaticMarkup(await returningParticipant.study({ params: Promise.resolve({ studyId: "1" }) }));
-  assert.equal(returningParticipant.studyViewProps[0].hasSeenStudyInstructions, true);
+  assert.equal(returningParticipant.studyViewProps[0].hasSeenStudyInstructions, undefined);
 });
 
 test("study start page hides the full instructions for returning participants", () => {
@@ -789,12 +826,12 @@ test("study start page hides the full instructions for returning participants", 
     })
   );
   const firstVisit = render(false);
-  assert.match(firstVisit, /Welcome To/);
-  assert.match(firstVisit, /Nah is on the left and LOL is on the right/);
-  assert.match(firstVisit, /Tap Skip or scroll forward/);
+  assert.match(firstVisit, /data-caption-id=/);
+  assert.match(firstVisit, /Skip this caption/);
+  assert.doesNotMatch(firstVisit, /Ready to begin\?|Start Study|Continue Study|Welcome To/);
   const returnVisit = render(true);
-  assert.match(returnVisit, /Ready to begin\?/);
-  assert.doesNotMatch(returnVisit, /Welcome To|Nah is on the left/);
+  assert.match(returnVisit, /data-caption-id=/);
+  assert.doesNotMatch(returnVisit, /Ready to begin\?|Start Study|Continue Study|Welcome To/);
   const resumedStudy = renderToStaticMarkup(require("react").createElement(flow, {
     ...props,
     hasSeenStudyInstructions: true,
@@ -871,7 +908,7 @@ test("stats validation rejects incomplete or invalid data and keeps real zero va
   assert.deepEqual(statsModule.parseStudyStats(withDetails), withDetails);
 });
 
-test("completion summary reports LOL, Nah, and skipped captions separately", () => {
+test("completion summary groups Nah and skipped captions together", () => {
   const completedStudy = loadModule("src/components/CompletedStudy.tsx", {
     "@/lib/study-stats": statsModule,
     "next/link": {
@@ -900,13 +937,13 @@ test("completion summary reports LOL, Nah, and skipped captions separately", () 
     participation: { completion_stats: stats },
   }));
   assert.match(html, /LOL percentage/);
-  assert.match(html, /Nah percentage/);
-  assert.match(html, /Skip \/ unsure percentage/);
-  assert.equal((html.match(/>25%<\/p>/g) ?? []).length, 3);
-  assert.match(html, /Nah/);
-  assert.match(html, /Skipped \/ unsure/);
+  assert.match(html, /Nah percentage \(including skipped\)/);
+  assert.match(html, />50%<\/p>/);
+  assert.match(html, /Nah captions \(including skipped\)/);
+  assert.match(html, />2<\/p>/);
+  assert.match(html, /Nah \(including skipped\)/);
   assert.match(html, /Skipped/);
-  assert.doesNotMatch(html, /including skipped/);
+  assert.doesNotMatch(html, /Skip \/ unsure percentage/);
 });
 
 test("progress lookup failures are visible and do not open an untracked study", async (t) => {

@@ -28,6 +28,7 @@ export default async function DemographicsPage({
     : resolvedParams.skipped
       ? [resolvedParams.skipped]
       : [];
+  const resumeSurvey = resolvedParams.resume === "1";
   const message = Array.isArray(resolvedParams.message)
     ? resolvedParams.message[0]
     : resolvedParams.message;
@@ -40,15 +41,17 @@ export default async function DemographicsPage({
     redirect("/login");
   }
 
-  const skipped = [
-    ...new Set([
-      ...skippedParams,
-      ...readDemographicSkips(
-        (await cookies()).get(DEMOGRAPHIC_SKIPS_COOKIE)?.value,
-        user.id
-      ),
-    ]),
-  ];
+  const skipped = resumeSurvey
+    ? []
+    : [
+        ...new Set([
+          ...skippedParams,
+          ...readDemographicSkips(
+            (await cookies()).get(DEMOGRAPHIC_SKIPS_COOKIE)?.value,
+            user.id
+          ),
+        ]),
+      ];
 
   const [{ data: profileData }, surveyState] = await Promise.all([
     supabase

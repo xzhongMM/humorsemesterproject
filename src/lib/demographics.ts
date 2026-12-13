@@ -427,6 +427,22 @@ export async function hasPendingDemographicQuestions(
   return state.pendingQuestions.length > 0;
 }
 
+export type DemographicSurveyCompletionStatus = "complete" | "incomplete" | "unknown";
+
+export async function getDemographicSurveyCompletionStatus(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  profileId: string
+): Promise<DemographicSurveyCompletionStatus> {
+  const state = await fetchDemographicSurveyState(supabase, profileId);
+
+  if (state.error) {
+    console.error("[Demographics] survey completion check failed", state.error);
+    return "unknown";
+  }
+
+  return state.pendingQuestions.length === 0 ? "complete" : "incomplete";
+}
+
 export function parseDemographicAnswerSelection(selection: string | null | undefined) {
   const [mappingId, answerId] = selection?.split("::", 2) ?? [];
 
@@ -546,16 +562,22 @@ export async function saveDemographicAnswer(
 export function buildDemographicsPath({
   message,
   next,
+  resume,
   skippedQuestionIds,
 }: {
   message?: string | null;
   next: string;
+  resume?: boolean;
   skippedQuestionIds?: Iterable<string>;
 }) {
   const url = new URL("/demographics", "http://localhost");
   const nextPath = normalizeRelativePath(next);
 
   url.searchParams.set("next", nextPath);
+
+  if (resume) {
+    url.searchParams.set("resume", "1");
+  }
 
   for (const questionId of skippedQuestionIds ?? []) {
     url.searchParams.append("skipped", questionId);

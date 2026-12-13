@@ -270,6 +270,21 @@ export function DemographicQuestionCard({
     questions.length,
   ]);
 
+  const skipAllQuestions = useCallback(() => {
+    if (!questions.length) {
+      return;
+    }
+
+    const remainingQuestionIds = questions.map((item) => item.id);
+    skippedRef.current = [...new Set([...skippedRef.current, ...remainingQuestionIds])];
+    document.cookie = `${DEMOGRAPHIC_SKIPS_COOKIE}=${encodeDemographicSkips(profileId, skippedRef.current)}; Path=/; SameSite=Lax${window.location.protocol === "https:" ? "; Secure" : ""}`;
+    setSaveError(null);
+    setPreviousState(null);
+    setAnswerSearch("");
+    commitPendingAnswersExcept();
+    router.push(next);
+  }, [commitPendingAnswersExcept, next, profileId, questions, router]);
+
   useEffect(() => {
     const pendingAnswers = pendingAnswersRef.current;
 
@@ -425,13 +440,22 @@ export function DemographicQuestionCard({
             <span aria-hidden />
           )}
         </div>
-        <button
-          type="button"
-          className="rounded-lg border border-[var(--panel-border)] bg-[var(--surface-muted)] px-5 py-3 text-sm font-semibold text-[var(--foreground)] shadow-sm transition hover:-translate-y-0.5 hover:border-[var(--accent)] hover:bg-[color-mix(in_srgb,_var(--accent)_12%,_var(--surface-muted))] hover:shadow-[0_12px_28px_-20px_color-mix(in_srgb,_var(--accent)_60%,_transparent)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-strong)]"
-          onClick={skipQuestion}
-        >
-          Skip for now
-        </button>
+        <div className="flex items-center justify-end gap-2">
+          <button
+            type="button"
+            className="rounded-lg px-3 py-3 text-sm font-semibold text-[var(--muted)] transition hover:text-[var(--foreground)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-strong)]"
+            onClick={skipAllQuestions}
+          >
+            Skip all for now
+          </button>
+          <button
+            type="button"
+            className="rounded-lg border border-[var(--panel-border)] bg-[var(--surface-muted)] px-5 py-3 text-sm font-semibold text-[var(--foreground)] shadow-sm transition hover:-translate-y-0.5 hover:border-[var(--accent)] hover:bg-[color-mix(in_srgb,_var(--accent)_12%,_var(--surface-muted))] hover:shadow-[0_12px_28px_-20px_color-mix(in_srgb,_var(--accent)_60%,_transparent)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-strong)]"
+            onClick={skipQuestion}
+          >
+            Skip for now
+          </button>
+        </div>
       </div>
     </section>
   );

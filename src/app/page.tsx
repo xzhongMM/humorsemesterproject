@@ -8,7 +8,11 @@ import { LocalDateTime } from "@/components/LocalDateTime";
 import { SubmitButton } from "@/components/SubmitButton";
 import { ThemeMenu } from "@/components/theme/ThemeMenu";
 import { markAccountSetupComplete } from "@/lib/account-setup";
-import { buildDemographicsPath, hasPendingDemographicQuestions } from "@/lib/demographics";
+import {
+  buildDemographicsPath,
+  getDemographicSurveyCompletionStatus,
+  hasPendingDemographicQuestions,
+} from "@/lib/demographics";
 import { DEMOGRAPHIC_SKIPS_COOKIE, readDemographicSkips } from "@/lib/demographic-skips";
 import { buildNotificationPreferencesPath, fetchNotificationPreferences, NOTIFICATION_SKIPS_COOKIE, readNotificationSkips } from "@/lib/notification-preferences";
 import { fetchPublicActiveStudyIdentities } from "@/lib/studies";
@@ -73,6 +77,7 @@ export default async function Home({
   const [
     { data: profileData },
     { studies: activeStudyIdentities, error: activeStudyIdentitiesError },
+    demographicSurveyStatus,
   ] =
     await Promise.all([
       supabase
@@ -81,6 +86,7 @@ export default async function Home({
         .eq("id", user.id)
         .single(),
       fetchPublicActiveStudyIdentities(supabase, studyNow),
+      getDemographicSurveyCompletionStatus(supabase, user.id),
     ]);
 
   const profile = profileData as Profile | null;
@@ -123,6 +129,27 @@ export default async function Home({
         id="home-content"
         className="relative mx-auto min-h-0 w-full max-w-3xl flex-1 overflow-y-auto overscroll-contain p-1"
       >
+        {demographicSurveyStatus !== "complete" ? (
+          <aside
+            role="status"
+            className="mb-5 flex flex-col gap-3 rounded-xl border border-[var(--panel-border)] bg-[var(--surface-muted)] px-4 py-4 shadow-sm sm:flex-row sm:items-center sm:justify-between"
+          >
+            <div>
+              <p className="text-sm font-semibold text-[var(--foreground)]">
+                Complete your participant survey
+              </p>
+              <p className="mt-1 text-xs leading-5 text-[var(--muted)]">
+                Your survey is unfinished. You can complete it before choosing a study.
+              </p>
+            </div>
+            <Link
+              href={buildDemographicsPath({ next: "/", resume: true })}
+              className="inline-flex shrink-0 justify-center rounded-lg bg-[var(--accent)] px-4 py-2.5 text-sm font-semibold text-[var(--accent-contrast)] transition hover:-translate-y-0.5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-strong)]"
+            >
+              Complete survey
+            </Link>
+          </aside>
+        ) : null}
         {activeStudyIdentitiesError ? (
           <div className="glass-panel rounded-2xl p-6 text-center sm:p-8">
             <h1 className="text-2xl font-bold text-[var(--error-text)]">
