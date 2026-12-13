@@ -1938,6 +1938,14 @@ export function CaptionVoteFlow({
           {error}
         </p>
       ) : null}
+      {!participation?.ended_at && !isShowingCompletionPage ? (
+        <p
+          aria-live="polite"
+          className="pointer-events-none fixed left-1/2 top-10 z-30 min-h-5 w-[calc(100vw-7rem)] max-w-xl -translate-x-1/2 -translate-y-1/2 text-center text-xs font-semibold text-[var(--soft)] sm:top-11"
+        >
+          {decisionConfirmation ?? ""}
+        </p>
+      ) : null}
       {participation?.ended_at ? (
         <CompletedStudy participation={participation} />
       ) : isShowingCompletionPage ? (
@@ -2010,12 +2018,6 @@ export function CaptionVoteFlow({
                 />
               ) : null}
             </div>
-            <p
-              aria-live="polite"
-              className="min-h-5 w-full shrink-0 text-center text-xs font-semibold text-[var(--soft)]"
-            >
-              {decisionConfirmation ?? ""}
-            </p>
             <button
               type="button"
               aria-label="Skip this caption"
